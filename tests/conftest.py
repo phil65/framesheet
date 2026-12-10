@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 import framesheet
+from framesheet.render import BrowserNotInstalledError
 
 
 if TYPE_CHECKING:
@@ -12,6 +13,23 @@ if TYPE_CHECKING:
 
 TESTS_DIR = Path(__file__).parent
 FIXTURES = TESTS_DIR / "fixtures"
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_setup(item: pytest.Item):
+    """Tests that need Playwright's Chromium skip when it is not installed."""
+    try:
+        return (yield)
+    except BrowserNotInstalledError as exc:
+        pytest.skip(str(exc))
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call(item: pytest.Item):
+    try:
+        return (yield)
+    except BrowserNotInstalledError as exc:
+        pytest.skip(str(exc))
 
 
 @pytest.fixture(scope="session")
