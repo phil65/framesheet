@@ -34,8 +34,12 @@ jobs:
       - name: Install dependencies (npm ci)
         run: npm ci
 
+      # The runner's apt lists can be stale (only packages.microsoft.com refreshed):
+      # Playwright's --with-deps then misses the Ubuntu font packages.
       - name: Install Chromium for Playwright
-        run: npx playwright install --with-deps chromium
+        run: |
+          sudo apt-get update
+          npx playwright install --with-deps chromium
 
       - name: Build
         run: npm run build
@@ -52,7 +56,7 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: pyproject.toml
-          python-version: "3.13"
+          python-version: "3.14"  # framesheet requires >= 3.14
 
       - name: Generate Python reports for the fixtures
         working-directory: .
