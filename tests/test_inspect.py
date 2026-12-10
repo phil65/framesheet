@@ -200,3 +200,9 @@ def test_small_svg_is_auto_scaled(tmp_path):
     assert result.device_scale_factor > 1
     full = Image.open(result.images.full)
     assert full.width == round(24 * result.device_scale_factor)
+
+
+def test_negative_at_is_rejected(tmp_path):
+    # Regression: at < 0 surfaced as "Cannot seek backwards" from the session.
+    with pytest.raises(ValueError, match="at must be >= 0"):
+        framesheet.inspect(FIXTURES / "pipeline.svg", out=tmp_path, at=-1)

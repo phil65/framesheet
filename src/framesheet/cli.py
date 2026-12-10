@@ -26,6 +26,24 @@ def _out_for(base: Path | None, source: str, multiple: bool) -> Path | None:
     return base / stem
 
 
+def _out_dirs(base: Path | None, sources: list[str]) -> list[Path | None]:
+    """One output dir per input; inputs with the same stem get ``_2``, ``_3``, ... suffixes."""
+    dirs = [_out_for(base, source, len(sources) > 1) for source in sources]
+    if base is None or len(sources) < 2:  # noqa: PLR2004
+        return dirs
+    seen: set[Path] = set()
+    out: list[Path | None] = []
+    for path in dirs:
+        assert path is not None
+        unique, n = path, 1
+        while unique in seen:
+            n += 1
+            unique = path.with_name(f"{path.name}_{n}")
+        seen.add(unique)
+        out.append(unique)
+    return out
+
+
 def _parse_times(value: str | None) -> list[float] | Literal["marks"] | None:
     if value is None:
         return None
@@ -105,7 +123,7 @@ def inspect_cmd(
         raise typer.BadParameter(str(exc), param_hint="--size") from None
     tile_times = _parse_times(times)
     results = []
-    for source in sources:
+    for source, out_dir in zip(sources, _out_dirs(out, sources), strict=True):
         try:
             result = inspect(
                 source,
@@ -114,7 +132,7 @@ def inspect_cmd(
                 size=viewport,
                 scale=scale,
                 at=at,
-                out=_out_for(out, source, len(sources) > 1),
+                out=out_dir,
                 tile=tile,
                 columns=columns,
                 keep_frames=keep_frames,

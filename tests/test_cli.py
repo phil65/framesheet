@@ -62,3 +62,35 @@ def test_missing_file_and_bad_size(tmp_path):
     assert runner.invoke(app, ["inspect", str(tmp_path / "nope.svg")]).exit_code == 2
     result = runner.invoke(app, ["inspect", str(FIXTURES / "finite.svg"), "--size", "huge"])
     assert result.exit_code == 2
+
+
+def test_inputs_with_the_same_stem_get_separate_subdirs(tmp_path):
+    # Regression: a/x.svg and b/x.svg both wrote to OUT/x, the second overwrote the first.
+    for name in ("a", "b"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "x.svg").write_text((FIXTURES / "finite.svg").read_text())
+    out = tmp_path / "out"
+    result = runner.invoke(
+        app,
+        ["inspect", str(tmp_path / "a" / "x.svg"), str(tmp_path / "b" / "x.svg"), "--out",
+         str(out), "-n", "2", "--json"],
+    )  # fmt: skip
+    assert result.exit_code == 0, result.output
+    reports = json.loads(result.output)
+    assert [r["images"]["report"] for r in reports] == [
+        str(out / "x" / "report.json"),
+        str(out / "x_2" / "report.json"),
+    ]
+    assert (out / "x" / "report.json").is_file()
+    assert (out / "x_2" / "report.json").is_file()
+
+
+def test_invalid_times_and_negative_at(tmp_path):
+    result = runner.invoke(app, ["inspect", str(FIXTURES / "square.webm"), "--times", "1,x"])
+    assert result.exit_code == 2
+    assert "Invalid --times" in result.output
+    result = runner.invoke(
+        app, ["inspect", str(FIXTURES / "finite.svg"), "--out", str(tmp_path), "--at", "-1"]
+    )
+    assert result.exit_code == 2
+    assert "at must be >= 0" in result.output

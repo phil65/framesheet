@@ -110,6 +110,9 @@ def inspect(
     if duration is not None and duration <= 0:
         msg = "duration must be positive"
         raise ValueError(msg)
+    if at is not None and at < 0:
+        msg = "at must be >= 0"
+        raise ValueError(msg)
     out_dir = Path(out) if out else Path(tempfile.mkdtemp(prefix="framesheet-"))
     out_dir.mkdir(parents=True, exist_ok=True)
     src = _resolve(source, out_dir)
