@@ -69,7 +69,8 @@ def plan_times(
     if a < 0 or b <= a or b > total + 1e-6:
         msg = f"Invalid range {a:g}-{b:g}s (the media is {total:g}s long)"
         raise ValueError(msg)
-    b = min(b, total)
+    # Same 4-decimal grid as the tile times, so the first/last tile lies inside [a, b].
+    a, b = round(a, 4), round(min(b, total), 4)
     if times == "marks":
         if marks is None:
             msg = "times='marks' needs marks"

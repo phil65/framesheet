@@ -128,6 +128,13 @@ describe("planTimes (= video.plan_times)", () => {
     expect(() => planTimes(6, { times: [7] })).toThrow(/outside/);
     expect(() => planTimes(600, { every: 1 })).toThrow(/max 100/);
   });
+
+  it("rounds the range like the tiles, so the first/last tile lies inside it", () => {
+    const [a, b, times] = planTimes(1.23456, { start: 0.12344, frames: 3 });
+    expect([a, b]).toEqual([0.1234, 1.2346]);
+    expect(times).toEqual([0.1234, 0.679, 1.2346]);
+    expect(times.every((t) => a <= t && t <= b)).toBe(true);
+  });
 });
 
 describe("inspect() on videos", () => {

@@ -127,6 +127,24 @@ def test_plan_times():
         video.plan_times(6, times=[7])
 
 
+def test_plan_times_rounds_the_range():
+    # Regression: tile times are rounded to 4 decimals but the range was not, so with
+    # start/end/duration finer than 0.1 ms the first/last tile fell outside [start, end],
+    # got no dense-sample stats and inspect_video crashed with a KeyError.
+    a, b, times, _ = video.plan_times(1.23456, start=0.12344, frames=3)
+    assert (a, b) == (0.1234, 1.2346)
+    assert times == [0.1234, 0.679, 1.2346]
+    assert all(a <= t <= b for t in times)
+
+
+def test_fine_grained_range_does_not_crash(inspected):
+    result = inspected("square.webm", start=0.12344, end=2.00004, frames=3, heat_frames=4)
+    assert result.times == [0.1234, 1.0617, 2.0]
+    assert result.video is not None
+    assert (result.video.start, result.video.end) == (0.1234, 2.0)
+    assert len(result.video.tiles) == 3
+
+
 def test_static_stretches_and_cuts():
     s = [ActivitySample(t=t, changed_ratio=r) for t, r in
          [(0, 0), (1, 0.01), (2, 0.0), (3, 0.0001), (4.5, 0.0), (5, 0.9), (6, 0.01)]]  # fmt: skip

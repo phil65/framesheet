@@ -63,12 +63,14 @@ export interface VideoOptions {
 
 /** Range and tile times: `[start, end, times, mode]`. */
 export function planTimes(total: number, o: VideoOptions = {}): [number, number, number[], string] {
-  const a = o.start ?? 0;
+  let a = o.start ?? 0;
   let b = o.end ?? total;
   if (a < 0 || b <= a || b > total + 1e-6) {
     throw new RangeError(`Invalid range ${g(a)}-${g(b)}s (the media is ${g(total)}s long)`);
   }
-  b = Math.min(b, total);
+  // Same 4-decimal grid as the tile times, so the first/last tile lies inside [a, b].
+  a = pyRound(a, 4);
+  b = pyRound(Math.min(b, total), 4);
   let ts: number[];
   let mode: string;
   if (o.times === "marks") {
