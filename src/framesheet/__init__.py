@@ -15,6 +15,10 @@ __copyright__ = "Copyright (c) 2026 Philipp Temminghoff"
 __license__ = "MIT"
 __url__ = "https://github.com/phil65/framesheet"
 
+# PEP 810 (Python 3.15+, a no-op on 3.14): the re-exports below load on first use, so
+# `import framesheet` (and `framesheet --help`) skip pydantic, Pillow and the pipeline.
+__lazy_modules__ = ["framesheet.core", "framesheet.models", "framesheet.render"]
+
 from framesheet.core import inspect
 from framesheet.models import (
     AnimationTiming,

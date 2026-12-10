@@ -1,5 +1,8 @@
 """Command line interface: ``framesheet inspect FILE...``."""
 
+# PEP 810 (3.15+, a no-op on 3.14): Pillow etc. only load when a command runs (not for --help).
+__lazy_modules__ = ["framesheet.render"]
+
 import json
 from pathlib import Path
 import re
