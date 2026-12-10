@@ -62,6 +62,10 @@ def test_parse_size():
     assert sources.parse_size("10X20") == (10, 20)
     with pytest.raises(ValueError, match="WIDTHxHEIGHT"):
         sources.parse_size("huge")
+    # Regression: a zero size passed and Playwright failed later with a traceback
+    for value in ("0x0", "0x720", "1280x0"):
+        with pytest.raises(ValueError, match="both > 0"):
+            sources.parse_size(value)
 
 
 def test_looks_like_svg():

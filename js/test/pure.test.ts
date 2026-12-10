@@ -92,6 +92,8 @@ describe("sources and layout", () => {
   it("parses sizes and sniffs svg", () => {
     expect(parseSize("640x360")).toEqual([640, 360]);
     expect(() => parseSize("big")).toThrow(/WIDTHxHEIGHT/);
+    expect(() => parseSize("0x0")).toThrow(/both > 0/);
+    expect(() => parseSize("640x0")).toThrow(/both > 0/);
     expect(looksLikeSvg('<?xml version="1.0"?>\n<!-- c -->\n<svg/>')).toBe(true);
     expect(looksLikeSvg("<div>hi</div>")).toBe(false);
   });

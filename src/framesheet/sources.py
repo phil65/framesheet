@@ -185,7 +185,7 @@ def default_size(src: Source) -> tuple[int, int]:
 def parse_size(value: str) -> tuple[int, int]:
     """Parse ``WxH`` (e.g. ``1280x720``)."""
     match = re.fullmatch(r"\s*(\d+)\s*[xX*]\s*(\d+)\s*", value)
-    if not match:
-        msg = f"Invalid size {value!r}; expected WIDTHxHEIGHT, e.g. 1280x720"
+    if not match or not (int(match.group(1)) > 0 and int(match.group(2)) > 0):
+        msg = f"Invalid size {value!r}; expected WIDTHxHEIGHT (both > 0), e.g. 1280x720"
         raise ValueError(msg)
     return int(match.group(1)), int(match.group(2))

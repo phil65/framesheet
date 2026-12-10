@@ -170,6 +170,8 @@ export function defaultSize(kind: SourceKind, parsed: ParsedDocument | null): [n
 /** Parse `WxH` (e.g. `1280x720`). */
 export function parseSize(value: string): [number, number] {
   const m = /^\s*(\d+)\s*[xX*]\s*(\d+)\s*$/.exec(value);
-  if (!m) throw new Error(`Invalid size '${value}'; expected WIDTHxHEIGHT, e.g. 1280x720`);
+  if (!m || !(Number(m[1]) > 0 && Number(m[2]) > 0)) {
+    throw new Error(`Invalid size '${value}'; expected WIDTHxHEIGHT (both > 0), e.g. 1280x720`);
+  }
   return [Number(m[1]), Number(m[2])];
 }

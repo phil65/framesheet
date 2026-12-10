@@ -25,8 +25,12 @@ runner = _Runner()
 
 
 def _plain(text: str) -> str:
-    """`text` without ANSI codes (typer styles its errors when FORCE_COLOR is set, as in CI)."""
-    return re.sub(r"\x1b\[[0-9;]*m", "", text)
+    """`text` as plain words: no ANSI codes, box borders or line wraps.
+
+    Typer styles its errors when FORCE_COLOR is set (as in CI) and wraps them in a box.
+    """
+    text = re.sub(r"\x1b\[[0-9;]*m", "", text)
+    return " ".join(re.sub(r"[│╭╮╰╯─]", " ", text).split())
 
 
 def test_inspect_summary(tmp_path):
@@ -80,6 +84,20 @@ def test_missing_file_and_bad_size(tmp_path):
     assert runner.invoke(app, ["inspect", str(tmp_path / "nope.svg")]).exit_code == 2
     result = runner.invoke(app, ["inspect", str(FIXTURES / "finite.svg"), "--size", "huge"])
     assert result.exit_code == 2
+    # Regression: --size 0x0 crashed with a Playwright traceback (exit 1)
+    result = runner.invoke(app, ["inspect", str(FIXTURES / "finite.svg"), "--size", "0x0"])
+    assert result.exit_code == 2
+    assert "both > 0" in _plain(result.output)
+
+
+def test_negative_heat_frames_is_rejected(tmp_path):
+    # Regression: Python treated a negative value like 0; the npm package rejects it
+    result = runner.invoke(
+        app,
+        ["inspect", str(FIXTURES / "finite.svg"), "--out", str(tmp_path), "--heat-frames", "-1"],
+    )
+    assert result.exit_code == 2
+    assert "heat_frames must be >= 0" in _plain(result.output)
 
 
 def test_inputs_with_the_same_stem_get_separate_subdirs(tmp_path):
