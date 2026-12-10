@@ -34,12 +34,15 @@ jobs:
       - name: Install dependencies (npm ci)
         run: npm ci
 
-      # The runner's apt lists can be stale (only packages.microsoft.com refreshed):
-      # Playwright's --with-deps then misses the Ubuntu font packages.
+      # Some ubuntu-26.04 runners refresh only packages.microsoft.com, not the Ubuntu apt
+      # sources: --with-deps then fails on Playwright's font packages. The runner images
+      # ship Chrome's system libraries, so the browser alone is enough there.
       - name: Install Chromium for Playwright
         run: |
-          sudo apt-get update
-          npx playwright install --with-deps chromium
+          npx playwright install --with-deps chromium || {
+            echo "::warning::playwright install --with-deps failed; installing Chromium without system packages"
+            npx playwright install chromium
+          }
 
       - name: Build
         run: npm run build

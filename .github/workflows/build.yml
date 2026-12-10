@@ -97,8 +97,16 @@ jobs:
         run: uv sync --all-extras --no-group docs${{ endsWith(matrix.python_version, 't') && ' || uv sync --no-group docs' || '' }}
 
       # Project-specific: the tests drive a real Chromium through Playwright.
+      # Some ubuntu-26.04 runners refresh only packages.microsoft.com, not the Ubuntu apt
+      # sources: --with-deps then fails on Playwright's font packages. The runner images
+      # ship Chrome's system libraries, so the browser alone is enough there.
       - name: Install Chromium for Playwright
-        run: uv run --no-group docs playwright install --with-deps chromium
+        shell: bash
+        run: |
+          uv run --no-group docs playwright install --with-deps chromium || {
+            echo "::warning::playwright install --with-deps failed; installing Chromium without system packages"
+            uv run --no-group docs playwright install chromium
+          }
 
       - name: Run tests
         # In parallel (pytest-xdist); coverage in the coverage job only
