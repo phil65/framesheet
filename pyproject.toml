@@ -27,11 +27,11 @@ classifiers = [
 ]
 dependencies = [
   # Only add below (Copier)
-  "pillow>=11.0.0",
-  "playwright>=1.50.0",
-  "pydantic",
+  "pillow>=13.0.0",
+  "playwright>=1.65.0",
+  "pydantic>=2.14.0",
   "schemez",
-  "typer>=0.15.0",
+  "typer>=0.29.0",
 ]
 
 [project.urls]
@@ -79,6 +79,10 @@ exclude_lines = [
   "except ImportError",
   'if __name__ == "__main__":',
 ]
+
+[tool.deptry.per_rule_ignores]
+# Kept on purpose (owner): unused for now.
+DEP002 = ["schemez"]
 
 [tool.mknodes]
 allowed-commit-types = [
