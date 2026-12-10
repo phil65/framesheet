@@ -136,6 +136,15 @@ class Session:
             if "Executable doesn't exist" in str(exc) or "playwright install" in str(exc):
                 raise BrowserNotInstalledError from None
             raise
+        try:
+            self._setup_page()
+        except BaseException:
+            self.__exit__(None, None, None)
+            raise
+        return self
+
+    def _setup_page(self) -> None:
+        assert self._browser is not None
         context = self._browser.new_context(
             viewport={"width": self.size[0], "height": self.size[1]},
             device_scale_factor=self.scale,
@@ -163,7 +172,6 @@ class Session:
         if self.clock:
             page.clock.pause_at(_EPOCH + dt.timedelta(seconds=1))
         self._page = page
-        return self
 
     def __exit__(
         self,
@@ -171,10 +179,14 @@ class Session:
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
-        if self._browser:
-            self._browser.close()
-        if self._pw:
-            self._pw.stop()
+        browser, pw = self._browser, self._pw
+        self._browser = self._pw = self._page = None
+        try:
+            if browser:
+                browser.close()
+        finally:
+            if pw:
+                pw.stop()
 
     @property
     def page(self) -> Page:

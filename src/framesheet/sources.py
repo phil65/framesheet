@@ -1,6 +1,8 @@
 """Input handling: files, stdin snippets and URLs."""
 
 from dataclasses import dataclass
+import http.client
+import math
 from pathlib import Path
 import re
 import sys
@@ -110,7 +112,7 @@ def fetch_text(url: str, timeout: float = 15.0) -> str | None:
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return response.read().decode("utf-8", errors="replace")
-    except OSError, ValueError:
+    except OSError, ValueError, http.client.HTTPException:
         return None
 
 
@@ -120,7 +122,7 @@ def fetch_bytes(url: str, timeout: float = 60.0) -> bytes:
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return response.read()
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, http.client.HTTPException) as exc:
         msg = f"Cannot download {url}: {exc}"
         raise FileNotFoundError(msg) from None
 
@@ -145,6 +147,15 @@ def _length(value: str | None) -> float | None:
     return float(match.group(1)) if match else None
 
 
+def _number(value: str) -> float:
+    """A viewBox number; NaN if invalid or not finite (NaN fails every ``> 0`` check)."""
+    try:
+        number = float(value)
+    except ValueError:
+        return math.nan
+    return number if math.isfinite(number) else math.nan
+
+
 def svg_size(text: str) -> tuple[int, int] | None:
     """Intrinsic size of an SVG: absolute width/height attributes, else the viewBox."""
     try:
@@ -152,7 +163,7 @@ def svg_size(text: str) -> tuple[int, int] | None:
     except ET.ParseError:
         return None
     width, height = _length(root.get("width")), _length(root.get("height"))
-    box = [float(v) for v in re.split(r"[\s,]+", root.get("viewBox", "").strip()) if v]
+    box = [_number(v) for v in re.split(r"[\s,]+", root.get("viewBox", "").strip()) if v]
     if len(box) == 4 and box[2] > 0 and box[3] > 0:  # noqa: PLR2004
         vb_w, vb_h = box[2], box[3]
         if width and not height:

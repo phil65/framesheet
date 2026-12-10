@@ -147,7 +147,7 @@ export function svgSize(doc: ParsedDocument): [number, number] | null {
     .trim()
     .split(/[\s,]+/)
     .filter(Boolean)
-    .map(Number);
+    .map((v) => (Number.isFinite(Number(v)) ? Number(v) : Number.NaN));
   if (box.length === 4 && box[2] > 0 && box[3] > 0) {
     const [, , vbW, vbH] = box;
     if (width && !height) height = (width * vbH) / vbW;
