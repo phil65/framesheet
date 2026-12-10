@@ -1,6 +1,7 @@
 """CLI smoke tests."""
 
 import json
+import re
 
 import pytest
 from typer.testing import CliRunner
@@ -21,6 +22,11 @@ class _Runner(CliRunner):
 
 
 runner = _Runner()
+
+
+def _plain(text: str) -> str:
+    """`text` without ANSI codes (typer styles its errors when FORCE_COLOR is set, as in CI)."""
+    return re.sub(r"\x1b\[[0-9;]*m", "", text)
 
 
 def test_inspect_summary(tmp_path):
@@ -100,12 +106,12 @@ def test_inputs_with_the_same_stem_get_separate_subdirs(tmp_path):
 def test_invalid_times_and_negative_at(tmp_path):
     result = runner.invoke(app, ["inspect", str(FIXTURES / "square.webm"), "--times", "1,x"])
     assert result.exit_code == 2
-    assert "Invalid --times" in result.output
+    assert "Invalid --times" in _plain(result.output)
     result = runner.invoke(
         app, ["inspect", str(FIXTURES / "finite.svg"), "--out", str(tmp_path), "--at", "-1"]
     )
     assert result.exit_code == 2
-    assert "at must be >= 0" in result.output
+    assert "at must be >= 0" in _plain(result.output)
 
 
 def test_parse_times():
