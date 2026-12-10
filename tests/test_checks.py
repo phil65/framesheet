@@ -78,3 +78,10 @@ def test_html_checks():
     )
     found = codes(check_html_source(html))
     assert found == {"duplicate-id", "broken-ref", "no-reduced-motion"}
+
+
+def test_html_unclosed_style_is_checked():
+    # Regression: HTMLParser buffers the content of an unclosed <style> until close(),
+    # so its CSS was never checked (the npm port's DOMParser sees it).
+    html = "<!DOCTYPE html><p>x</p><style>@import url(https://x/f.css); .a{animation: s 1s}"
+    assert codes(check_html_source(html)) == {"css-external", "no-reduced-motion"}

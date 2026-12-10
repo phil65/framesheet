@@ -239,6 +239,7 @@ def check_html_source(raw: str) -> list[Finding]:
     """Static checks for an HTML document: ids, internal references, reduced motion."""
     parser = _HTMLCollector()
     parser.feed(raw)
+    parser.close()  # flushes buffered data, e.g. an unclosed <style> at the end
     css = "\n".join(parser.css)
     refs = parser.refs | set(_URL_REF.findall(css))
     return [*_id_findings(parser.ids, refs), *check_css(css, svg="<svg" in raw.lower())]
