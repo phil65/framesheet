@@ -85,7 +85,7 @@ framesheet inspect banner.svg --out /tmp/check   # choose the output dir
 framesheet inspect banner.svg -n 16 --at 1.25    # 16 tiles, full.png at t=1.25s
 framesheet inspect page.html --size 1440x900 --scale 2
 framesheet inspect canvas.html --duration 4      # JS-driven: give the cycle length
-framesheet inspect a.svg b.svg --out /tmp/all    # one subdirectory per input
+framesheet inspect a.svg b.svg --out /tmp/all    # one subdirectory per input (a/, b/; x/, x_2/ for equal names)
 cat snippet.svg | framesheet inspect -           # SVG or HTML snippet on stdin
 framesheet inspect https://example.com/anim.html
 framesheet inspect banner.svg --json | jq .loop
@@ -145,7 +145,7 @@ outside a running asyncio loop (or in a worker thread).
 
 ## JavaScript / TypeScript (npm)
 
-The npm package [`framesheet`](js/README.md) (in [`js/`](js/)) is a TypeScript port with
+The npm package [`framesheet`](https://github.com/phil65/framesheet/blob/main/js/README.md) (in [`js/`](https://github.com/phil65/framesheet/tree/main/js)) is a TypeScript port with
 the same in-page runtime, report schema and image layout, for Node/Bun servers and
 Playwright e2e suites:
 
@@ -157,7 +157,7 @@ const result = await inspect("banner.svg", { frames: 12 });  // PNG buffers + re
 await expectAnimation(page.locator("#mindmap"), "mindmap-open", { frames: 8 }); // visual regression
 ```
 
-See [js/README.md](js/README.md) for `inspectPage` (components in a running app),
+See [js/README.md](https://github.com/phil65/framesheet/blob/main/js/README.md) for `inspectPage` (components in a running app),
 `prepare` (fake clock for JS-driven motion) and server notes.
 
 ## The agent loop

@@ -175,9 +175,12 @@ Add it to **both** implementations and register the code first:
 ```bash
 uv sync --all-extras
 uv run playwright install chromium     # once
-uv run pytest                          # real Chromium, ~1.5 min
+uv run pytest -n auto                  # real Chromium, ~25 s (~1.5 min serially)
 uv run ruff check . && uv run ruff format --check . && uv run ty check
 ```
+
+Hooks (prek): ruff, ty and tombi on commit, the tests on push (`prek install` sets up
+both). Without Chromium the browser tests skip (`tests/conftest.py`).
 
 npm package (Node >= 22 for the tooling; the library itself runs on Node >= 20 and Bun):
 
