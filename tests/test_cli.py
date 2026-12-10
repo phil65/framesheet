@@ -2,13 +2,25 @@
 
 import json
 
+import pytest
 from typer.testing import CliRunner
 
 from framesheet.cli import app
+from framesheet.render import INSTALL_HINT
 from tests.conftest import FIXTURES
 
 
-runner = CliRunner()
+class _Runner(CliRunner):
+    """Skips the test when the CLI reports a missing Chromium (exit 2)."""
+
+    def invoke(self, *args, **kwargs):
+        result = super().invoke(*args, **kwargs)
+        if result.exit_code == 2 and INSTALL_HINT in result.output:
+            pytest.skip(INSTALL_HINT)
+        return result
+
+
+runner = _Runner()
 
 
 def test_inspect_summary(tmp_path):
@@ -94,3 +106,33 @@ def test_invalid_times_and_negative_at(tmp_path):
     )
     assert result.exit_code == 2
     assert "at must be >= 0" in result.output
+
+
+def test_parse_times():
+    from framesheet.cli import _parse_times
+
+    assert _parse_times(None) is None
+    assert _parse_times(" marks ") == "marks"
+    assert _parse_times("1.5, 3,") == [1.5, 3.0]
+
+
+def test_install_browser_command(monkeypatch):
+    import framesheet.cli
+
+    monkeypatch.setattr(framesheet.cli, "install_browser", lambda: 0)
+    assert runner.invoke(app, ["install-browser"]).exit_code == 0
+    monkeypatch.setattr(framesheet.cli, "install_browser", lambda: 1)
+    assert runner.invoke(app, ["install-browser"]).exit_code == 1
+
+
+def test_missing_browser_exits_2(monkeypatch, tmp_path):
+    import framesheet.core
+    from framesheet.render import BrowserNotInstalledError
+
+    def missing(*args, **kwargs):
+        raise BrowserNotInstalledError
+
+    monkeypatch.setattr(framesheet.core, "inspect", missing)
+    result = CliRunner().invoke(app, ["inspect", str(FIXTURES / "finite.svg")])
+    assert result.exit_code == 2
+    assert "framesheet install-browser" in result.output

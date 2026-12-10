@@ -80,3 +80,9 @@ def test_sources_helpers():
     )
     assert looks_like_svg('<?xml version="1.0"?>\n<!-- c -->\n<svg/>')
     assert not looks_like_svg("<div>hi</div>")
+
+
+def test_long_finite_animation_is_capped():
+    info = detect_duration([anim(100.0, iterations=1)])
+    assert info.seconds == 60.0
+    assert "capped at 60s" in info.detail

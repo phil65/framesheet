@@ -127,6 +127,24 @@ def test_plan_times():
         video.plan_times(6, times=[7])
 
 
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"times": "marks"}, "needs marks"),
+        ({"times": "marks", "marks": Marks(), "start": 1}, "No mark falls inside"),
+        ({"times": []}, "must not be empty"),
+        ({"every": 0}, "every must be positive"),
+        ({"every": 0.01}, "max 100"),
+        ({"frames": 1}, "between 2 and 100"),
+        ({"start": -1}, "Invalid range"),
+        ({"end": 7}, "Invalid range"),
+    ],
+)
+def test_plan_times_rejects(kwargs, message):
+    with pytest.raises(ValueError, match=message):
+        video.plan_times(6, **kwargs)
+
+
 def test_plan_times_rounds_the_range():
     # Regression: tile times are rounded to 4 decimals but the range was not, so with
     # start/end/duration finer than 0.1 ms the first/last tile fell outside [start, end],

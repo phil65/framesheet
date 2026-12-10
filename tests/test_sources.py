@@ -189,3 +189,55 @@ def test_session_cleans_up_when_setup_fails(monkeypatch, tmp_path):
     with pytest.raises(RuntimeError, match="context failed"), session:
         pass
     assert log == ["browser.close", "pw.stop"]
+
+
+# Range requests (video media is served from bytes) --------------------------------------
+
+
+class _Request:
+    def __init__(self, range_header: str | None) -> None:
+        self.headers = {"range": range_header} if range_header is not None else {}
+
+
+class _Route:
+    def __init__(self, range_header: str | None) -> None:
+        self.request = _Request(range_header)
+        self.response: dict[str, Any] = {}
+
+    def fulfill(self, **kwargs: Any) -> None:
+        self.response = kwargs
+
+
+@pytest.mark.parametrize(
+    ("header", "status", "body", "content_range"),
+    [
+        (None, 200, b"0123456789", None),
+        ("bytes=2-5", 206, b"2345", "bytes 2-5/10"),
+        ("bytes=7-", 206, b"789", "bytes 7-9/10"),
+        ("bytes=8-99", 206, b"89", "bytes 8-9/10"),
+        ("bytes=10-", 416, None, "bytes */10"),
+        ("bytes=5-2", 416, None, "bytes */10"),
+        ("items=1-2", 200, b"0123456789", None),
+    ],
+)
+def test_serve_range_requests(header, status, body, content_range):
+    route = _Route(header)
+    render._serve(b"0123456789", "video/webm")(route)
+    assert route.response["status"] == status
+    assert route.response.get("body") == body
+    assert route.response["headers"].get("Content-Range") == content_range
+
+
+def test_install_browser_runs_playwright(monkeypatch):
+    calls = []
+
+    class _Done:
+        returncode = 3
+
+    def fake_run(cmd, check):
+        calls.append(cmd)
+        return _Done()
+
+    monkeypatch.setattr(render.subprocess, "run", fake_run)
+    assert render.install_browser() == 3
+    assert calls[0][1:] == ["-m", "playwright", "install", "chromium"]
