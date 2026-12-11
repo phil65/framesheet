@@ -96,6 +96,13 @@ describe("sources and layout", () => {
     expect(() => parseSize("640x0")).toThrow(/both > 0/);
     expect(looksLikeSvg('<?xml version="1.0"?>\n<!-- c -->\n<svg/>')).toBe(true);
     expect(looksLikeSvg("<div>hi</div>")).toBe(false);
+    // Same cases as tests/test_sources.py::test_looks_like_svg_after_long_comment_and_bom
+    const header = `<!--${"license text ".repeat(400)}-->\n`;
+    expect(looksLikeSvg(`${header}<svg/>`)).toBe(true);
+    expect(looksLikeSvg(`<?xml version="1.0"?>\n${header}<!-- c --><svg/>`)).toBe(true);
+    expect(looksLikeSvg("\ufeff<svg/>")).toBe(true);
+    expect(looksLikeSvg(`${header}<html></html>`)).toBe(false);
+    expect(looksLikeSvg("<!-- unclosed <svg/>")).toBe(false);
   });
   it("lays out a sheet like compose.py", () => {
     // Same numbers as tests/test_inspect.py::test_sheet_geometry (fly_out.svg, 400x200).

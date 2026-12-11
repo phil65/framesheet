@@ -63,13 +63,19 @@ def _video_ext(name: str) -> str | None:
     return media.VIDEO_EXTENSIONS.get(Path(name.split("?", maxsplit=1)[0]).suffix.lower())
 
 
+_PROLOG = re.compile(r"\s*(?:<\?xml.*?\?>|<!--.*?-->)", re.S)
+
+
 def looks_like_svg(text: str) -> bool:
-    head = re.sub(r"<!--.*?-->", "", text[:4096], flags=re.S).lstrip().lower()
-    if head.startswith("<?xml"):
-        head = head.split("?>", 1)[-1].lstrip()
-    if head.startswith("<!doctype svg"):
-        return True
-    return head.startswith("<svg")
+    """Whether the first element (after BOM, XML declaration and comments) is ``<svg>``.
+
+    Leading comments count at any length (license headers can exceed a few KB).
+    """
+    pos = 1 if text.startswith("\ufeff") else 0
+    while match := _PROLOG.match(text, pos):
+        pos = match.end()
+    head = text[pos : pos + 64].lstrip().lower()
+    return head.startswith(("<svg", "<!doctype svg"))
 
 
 def resolve(source: str | Path, workdir: Path) -> Source:

@@ -74,6 +74,17 @@ def test_looks_like_svg():
     assert not sources.looks_like_svg("<!DOCTYPE html><html></html>")
 
 
+def test_looks_like_svg_after_long_comment_and_bom():
+    # Regression: only the first 4 KB were searched, so a long license comment made
+    # an SVG snippet (stdin, markup string) an HTML page
+    header = "<!--" + "license text " * 400 + "-->\n"
+    assert sources.looks_like_svg(header + "<svg/>")
+    assert sources.looks_like_svg('<?xml version="1.0"?>\n' + header + "<!-- c --><svg/>")
+    assert sources.looks_like_svg("\ufeff<svg/>")
+    assert not sources.looks_like_svg(header + "<html></html>")
+    assert not sources.looks_like_svg("<!-- unclosed <svg/>")
+
+
 # resolve --------------------------------------------------------------------------------
 
 

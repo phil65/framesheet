@@ -59,14 +59,22 @@ export async function fetchBytes(url: string, timeoutMs = 60_000): Promise<Buffe
   return Buffer.from(await response.arrayBuffer());
 }
 
+const PROLOG = /\s*(?:<\?xml[\s\S]*?\?>|<!--[\s\S]*?-->)/y;
+
+/**
+ * Whether the first element (after BOM, XML declaration and comments) is `<svg>`.
+ * Leading comments count at any length (license headers can exceed a few KB).
+ */
 export function looksLikeSvg(text: string): boolean {
-  let head = text.slice(0, 4096).replace(/<!--[\s\S]*?-->/g, "").trimStart().toLowerCase();
-  if (head.startsWith("<?xml")) {
-    const i = head.indexOf("?>");
-    head = (i >= 0 ? head.slice(i + 2) : "").trimStart();
+  let pos = text.startsWith("\ufeff") ? 1 : 0;
+  for (;;) {
+    PROLOG.lastIndex = pos;
+    const match = PROLOG.exec(text);
+    if (!match) break;
+    pos = PROLOG.lastIndex;
   }
-  if (head.startsWith("<!doctype svg")) return true;
-  return head.startsWith("<svg");
+  const head = text.slice(pos, pos + 64).trimStart().toLowerCase();
+  return head.startsWith("<svg") || head.startsWith("<!doctype svg");
 }
 
 /** Wrap an in-memory SVG/HTML snippet as a source (served from a virtual URL). */
