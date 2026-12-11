@@ -1,0 +1,55 @@
+name: JS release (npm)
+
+# Publishes the npm package in js/ with npm Trusted Publishing (OIDC, no token): the
+# package's trusted publisher on npmjs.com is this workflow file. Runs on the same version
+# tag as the PyPI release (js/package.json and pyproject.toml carry the same version,
+# tests/test_npm_version.py), or by hand for the version on the chosen ref.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write  # OIDC token for npm Trusted Publishing (and provenance)
+
+defaults:
+  run:
+    working-directory: js
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+          cache: npm
+          cache-dependency-path: js/package-lock.json
+
+      - name: npm >= 11.5.1 (Trusted Publishing)
+        run: npm install -g npm@^11.5.1 && npm --version
+
+      - name: Version matches the tag and pyproject.toml
+        run: |
+          version=$(node -p "require('./package.json').version")
+          python_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' ../pyproject.toml | head -1)
+          echo "package.json: $version, pyproject.toml: $python_version, ref: $GITHUB_REF_NAME"
+          [ "$version" = "$python_version" ] || { echo "::error::versions differ"; exit 1; }
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match package.json $version"; exit 1
+          fi
+
+      - name: Install dependencies (npm ci)
+        run: npm ci
+
+      # prepack builds dist/ and checks runtime.js parity.
+      - name: Publish
+        run: npm publish --access public

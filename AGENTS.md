@@ -193,6 +193,12 @@ npm run test:e2e -- --update-snapshots           # re-record e2e baselines
 FRAMESHEET_GOLDEN_DIR=../schema/golden npm test  # strict parity (goldens from this machine)
 ```
 
+Releases: Python and npm share the version. Bump `js/package.json` and both version fields
+of `js/package-lock.json` with `pyproject.toml` (`cd js && npm version <x.y.z>
+--no-git-tag-version` after `uv version --bump`; `tests/test_npm_version.py` fails
+otherwise). The tag `vX.Y.Z` publishes to PyPI (`build.yml`) and to npm
+(`.github/workflows/js-release.yml`, npm Trusted Publishing, no token).
+
 CI: `.github/workflows/build.yml` (Python, template-managed) and
 `.github/workflows/js.yml` (npm: build, type check, runtime parity, vitest with strict
 parity against freshly generated Python reports, e2e, Node 20 + Bun smoke tests).
