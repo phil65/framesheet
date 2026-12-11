@@ -65,6 +65,10 @@ jobs:
         working-directory: .
         run: |
           uv sync --all-extras --no-group docs
+          # The browser the npm side tests with: Python's Playwright at the npm pin (uv.lock
+          # isn't tracked, so a fresh Playwright release would otherwise bring a newer
+          # Chromium and the parity test would compare two browsers).
+          uv pip install "playwright==$(node -p "require('./js/package.json').devDependencies['playwright-core']")"
           uv run --no-sync playwright install chromium
           uv run --no-sync python scripts/sync_schema.py --golden --out "$RUNNER_TEMP/golden"
           git diff --exit-code schema/report.schema.json schema/marks.schema.json
