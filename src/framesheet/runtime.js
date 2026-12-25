@@ -15,10 +15,15 @@
     "feflood", "fecomposite", "fedropshadow",
   ]);
   const MAX_ELEMENTS = 4000;
-  const births = new WeakMap();
-  const wasRunning = new WeakSet();
+  const animState = new WeakMap();
+  const settleAnims = new WeakSet();
   const pausedSvgs = new Set();
   const labels = new WeakMap();
+  let lastSeekT = null;
+  let fontsDone = !(document.fonts && document.fonts.ready);
+  if (!fontsDone) {
+    document.fonts.ready.then(() => { fontsDone = true; }, () => { fontsDone = true; });
+  }
   // Optional subtree (one component of a running app). null = the whole document, which is
   // all the Python CLI uses. Time is always global; the scope limits what is measured.
   let scopeEl = null;
@@ -119,12 +124,15 @@
   function waapiTiming(a) {
     const effect = a.effect;
     if (!effect || !effect.getComputedTiming) return null;
+    const rate = Math.abs(a.playbackRate);
+    if (!(rate > 0)) return null;
     const t = effect.getComputedTiming();
-    const duration = (typeof t.duration === "number" ? t.duration : 0) / 1000;
+    const duration = (typeof t.duration === "number" ? t.duration : 0) / 1000 / rate;
     if (!(duration > 0)) return null;
     const iterations = t.iterations === Infinity ? null : t.iterations;
     const alternate = String(t.direction || "normal").startsWith("alternate");
-    const start = (t.delay || 0) / 1000;
+    const start = (t.delay || 0) / 1000 / rate;
+    const endDelay = (t.endDelay || 0) / 1000 / rate;
     const target = effect.target || null;
     let transformBox = null;
     if (target instanceof SVGElement && !(target instanceof SVGSVGElement)) {
@@ -140,7 +148,7 @@
       start, duration, iterations,
       direction: t.direction || "normal",
       period: alternate ? duration * 2 : duration,
-      end: iterations == null ? null : start + duration * iterations + (t.endDelay || 0) / 1000,
+      end: iterations == null ? null : start + duration * iterations + endDelay,
       transform_box: transformBox,
     };
   }
@@ -154,6 +162,9 @@
       if (t) out.push(t);
     }
     for (const a of document.getAnimations()) {
+      if (settleAnims.has(a) || a.timeline !== document.timeline) continue;
+      const st = animState.get(a);
+      if (st ? st.ignored : a.playState === "paused" || a.playState === "idle") continue;
       if (!inScope(a.effect && a.effect.target)) continue;
       const t = waapiTiming(a);
       if (t) out.push(t);
@@ -162,6 +173,7 @@
   }
 
   function seek(t) {
+    lastSeekT = t;
     for (const svg of outerSvgRoots()) {
       if (svg.pauseAnimations) {
         if (!svg.animationsPaused()) pausedSvgs.add(svg);
@@ -170,14 +182,51 @@
       }
     }
     for (const a of document.getAnimations()) {
+      if (settleAnims.has(a) || a.timeline !== document.timeline) continue;
       // Animations created later by script (class toggles, el.animate()) start at the
       // virtual time they were first seen, so their local time stays consistent.
-      if (!births.has(a)) {
-        births.set(a, t);
-        if (a.playState === "running") wasRunning.add(a);
+      let st = animState.get(a);
+      if (!st) {
+        const origPlayState = a.playState;
+        const rate = a.playbackRate;
+        const ignored = origPlayState === "paused" || origPlayState === "idle" || rate === 0;
+        st = { ignored, birth: t, origPlayState, origTime: a.currentTime, finished: false };
+        animState.set(a, st);
+        if (ignored) continue;
+      } else if (st.ignored) {
+        if (a.playState !== "running" || a.playbackRate === 0) continue;
+        st.ignored = false;
+        st.birth = t;
+        st.origPlayState = "running";
+        st.origTime = a.currentTime;
       }
-      a.pause();
-      a.currentTime = Math.max(0, t - births.get(a)) * 1000;
+      if (st.finished) continue;
+      const rate = a.playbackRate;
+      const timing = a.effect && a.effect.getComputedTiming ? a.effect.getComputedTiming() : null;
+      const endTime = timing && typeof timing.endTime === "number" ? timing.endTime : Infinity;
+      const dt = Math.max(0, t - st.birth) * 1000;
+      if (rate > 0) {
+        const local = dt * rate;
+        if (Number.isFinite(endTime) && local >= endTime) {
+          st.finished = true;
+          try { a.finish(); } catch (e) { a.pause(); a.currentTime = endTime; }
+        } else {
+          a.pause();
+          a.currentTime = local;
+        }
+      } else if (rate < 0) {
+        const base = Number.isFinite(endTime)
+          ? endTime
+          : (typeof st.origTime === "number" ? st.origTime : 0);
+        const local = base + dt * rate;
+        if (local <= 0) {
+          st.finished = true;
+          try { a.finish(); } catch (e) { a.pause(); a.currentTime = 0; }
+        } else {
+          a.pause();
+          a.currentTime = local;
+        }
+      }
     }
     // Force style + layout so geometry queries and the next paint see the new state.
     void document.documentElement.getBoundingClientRect();
@@ -285,7 +334,12 @@
     };
     elements();
     for (const el of document.querySelectorAll(SMIL_SELECTOR)) add(el.targetElement || el.parentElement, "smil");
-    for (const a of document.getAnimations()) if (a.effect && a.effect.target) add(a.effect.target, animationKind(a));
+    for (const a of document.getAnimations()) {
+      if (settleAnims.has(a) || a.timeline !== document.timeline) continue;
+      const st = animState.get(a);
+      if (st ? st.ignored : a.playState === "paused" || a.playState === "idle") continue;
+      if (a.effect && a.effect.target) add(a.effect.target, animationKind(a));
+    }
     return out;
   }
 
@@ -334,19 +388,50 @@
 
   // Wait for real (compositor) frames. requestAnimationFrame and timers are faked by the
   // Playwright clock, but Web Animations still tick on the real document timeline.
+  // If an event handler (animationend, onfinish) starts a new animation during settle,
+  // re-seek at the same virtual time so it is pinned at its first frame deterministically.
   async function settle(count = 2) {
-    for (let i = 0; i < count; i++) {
-      const a = document.documentElement.animate([{}, {}], { duration: 1 });
-      try { await a.finished; } catch (e) { /* cancelled */ }
-      a.cancel();
+    const MAX_ROUNDS = 4;
+    for (let round = 0; round < MAX_ROUNDS; round++) {
+      for (let i = 0; i < count; i++) {
+        const a = document.documentElement.animate([{}, {}], { duration: 1 });
+        settleAnims.add(a);
+        try { await a.finished; } catch (e) { /* cancelled */ }
+        a.cancel();
+      }
+      if (lastSeekT === null) break;
+      const hasNew = document.getAnimations().some(
+        (a) => !settleAnims.has(a) && a.timeline === document.timeline && !animState.has(a)
+          && a.playState === "running" && a.playbackRate !== 0,
+      );
+      if (!hasNew) break;
+      seek(lastSeekT);
     }
     return true;
   }
 
+  function isOffscreenLazy(img) {
+    if (img.loading !== "lazy") return false;
+    const r = img.getBoundingClientRect();
+    return r.bottom < 0 || r.right < 0 || r.top > window.innerHeight || r.left > window.innerWidth;
+  }
+
+  function isReady() {
+    if (!fontsDone && document.fonts && document.fonts.status !== "loaded") return false;
+    return [...document.images].every((img) => img.complete || isOffscreenLazy(img));
+  }
+
   async function ready() {
     if (document.fonts && document.fonts.ready) await document.fonts.ready;
-    const imgs = [...document.images].filter((img) => !img.complete);
-    await Promise.all(imgs.map((img) => new Promise((res) => { img.onload = img.onerror = res; })));
+    const imgs = [...document.images].filter((img) => !img.complete && !isOffscreenLazy(img));
+    await Promise.all(
+      imgs.map(
+        (img) => new Promise((res) => {
+          img.addEventListener("load", res, { once: true });
+          img.addEventListener("error", res, { once: true });
+        }),
+      ),
+    );
     return true;
   }
 
@@ -359,19 +444,37 @@
     return true;
   }
 
-  // Hand the page back after an inspection of a running app: unpause what seek() paused.
+  // Hand the page back after an inspection of a running app: restore animations that
+  // seek() touched (paused ones were never touched; finished ones stay finished).
   function resume() {
+    lastSeekT = null;
     for (const svg of pausedSvgs) if (svg.isConnected) svg.unpauseAnimations();
     pausedSvgs.clear();
     for (const a of document.getAnimations()) {
-      if (wasRunning.has(a) && a.playState === "paused") a.play();
+      const st = animState.get(a);
+      if (!st || st.ignored) continue;
+      if (st.origPlayState === "finished") {
+        if (a.playState !== "finished") {
+          try { a.finish(); } catch (e) { /* infinite */ }
+        }
+      } else if (st.origPlayState === "running" && a.playState === "paused") {
+        const timing = a.effect && a.effect.getComputedTiming ? a.effect.getComputedTiming() : null;
+        const endTime = timing && typeof timing.endTime === "number" ? timing.endTime : Infinity;
+        const cur = typeof a.currentTime === "number" ? a.currentTime : 0;
+        if ((a.playbackRate > 0 && Number.isFinite(endTime) && cur >= endTime)
+            || (a.playbackRate < 0 && cur <= 0)) {
+          try { a.finish(); } catch (e) { /* infinite */ }
+        } else {
+          a.play();
+        }
+      }
     }
     return true;
   }
 
   window.__framesheet = {
-    isSvgDoc, timings, seek, settle, measure, describe, animatedTargets, canvasRect, viewBox, htmlOverflow, ready,
-    scope, resume,
+    isSvgDoc, timings, seek, settle, measure, describe, animatedTargets, canvasRect, viewBox, htmlOverflow,
+    isReady, ready, scope, resume,
     hasScript: () => document.querySelectorAll("script").length > 0,
     canvasCount: () => document.querySelectorAll("canvas").length,
   };

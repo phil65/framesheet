@@ -213,7 +213,7 @@ class Session:
             except Exception:  # noqa: BLE001
                 self.response_text = None
         self.js(_RUNTIME_JS)
-        self.js("() => window.__framesheet.ready()")
+        self.page.wait_for_function("() => window.__framesheet.isReady()")
         # Let one fake animation frame run so rAF-driven content has painted at t=0.
         # (JS clocks are therefore ~17 ms ahead of SMIL/CSS time.)
         self.page.clock.run_for(_FIRST_FRAME_MS)

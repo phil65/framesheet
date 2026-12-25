@@ -206,3 +206,163 @@ def test_negative_at_is_rejected(tmp_path):
     # Regression: at < 0 surfaced as "Cannot seek backwards" from the session.
     with pytest.raises(ValueError, match="at must be >= 0"):
         framesheet.inspect(FIXTURES / "pipeline.svg", out=tmp_path, at=-1)
+
+
+def test_lazy_image_below_fold_does_not_hang(tmp_path):
+    # Regression (#2): off-screen loading="lazy" images never complete and used to hang forever.
+    html = (
+        "<!doctype html>"
+        "<style>@keyframes a{to{transform:translateX(200px)}}"
+        "#b{width:40px;height:40px;background:red;animation:a 1s linear infinite}</style>"
+        '<div id="b"></div><div style="height:6000px"></div>'
+        '<img loading="lazy" width="50" height="50" '
+        "src=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>\">"
+    )
+    page = tmp_path / "lazy.html"
+    page.write_text(html, encoding="utf-8")
+    result = framesheet.inspect(page, frames=4, heat_frames=0, timeout=5.0, out=tmp_path / "out")
+    assert result.duration.seconds == pytest.approx(1.0)
+    assert any(f.changed_ratio > 0 for f in result.frames[1:])
+
+
+def test_hanging_image_respects_timeout(tmp_path):
+    # Regression (#2): an image whose server never responds must hit timeout instead of hanging.
+    import http.server
+    import threading
+
+    from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+
+    release = threading.Event()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            if self.path == "/hang.png":
+                release.wait(10)
+                return
+            body = (
+                b"<!doctype html><script>"
+                b"window.addEventListener('load',()=>{const i=new Image();i.src='/hang.png';"
+                b"document.body.appendChild(i);});</script>"
+            )
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with pytest.raises(PlaywrightTimeoutError):
+            framesheet.inspect(
+                f"http://127.0.0.1:{port}/",
+                frames=2,
+                heat_frames=0,
+                timeout=1.0,
+                out=tmp_path / "out",
+            )
+    finally:
+        release.set()
+        server.shutdown()
+        server.server_close()
+
+
+def test_scroll_driven_animation_does_not_crash(tmp_path):
+    # Regression (#3): ScrollTimeline/ViewTimeline animations reject numeric currentTime.
+    html = (
+        "<!doctype html>"
+        "<style>@keyframes grow{from{width:0}to{width:100%}}"
+        "#bar{position:fixed;top:0;left:0;height:8px;background:red;"
+        "animation:grow linear;animation-timeline:scroll()}</style>"
+        '<div id="bar"></div><div style="height:3000px">text</div>'
+    )
+    page = tmp_path / "scroll.html"
+    page.write_text(html, encoding="utf-8")
+    result = framesheet.inspect(page, frames=4, heat_frames=0, out=tmp_path / "out")
+    assert result.images.sheet.is_file()
+    assert result.duration.animations == []
+
+
+def test_animation_paused_playback_rate_and_reverse(tmp_path):
+    # Regression (#4): paused animations stay still; playbackRate and reverse() are respected.
+    html = (
+        "<!doctype html>"
+        "<style>@keyframes a{to{transform:translateX(400px)}}"
+        "div{width:40px;height:40px;background:red;margin:0 0 9px}"
+        "#paused{animation:a 2s linear infinite paused}</style>"
+        '<div id="paused"></div><div id="rate1"></div>'
+        '<div id="rate2"></div><div id="reversed"></div>'
+        "<script>"
+        "const k=[{transform:'none'},{transform:'translateX(400px)'}];"
+        "const o={duration:2000,fill:'both'};"
+        "rate1.animate(k,o); rate2.animate(k,o).playbackRate=2; reversed.animate(k,o).reverse();"
+        "</script>"
+    )
+    page = tmp_path / "state.html"
+    page.write_text(html, encoding="utf-8")
+    result = framesheet.inspect(page, frames=5, heat_frames=0, out=tmp_path / "out")
+    # Paused animation is excluded from timings, so duration is 2s (rate1 & reversed), not infinite.
+    assert result.duration.looping is False
+    assert result.duration.seconds == pytest.approx(2.0)
+    by_el = {e.element: [round(b[0]) for b in e.boxes if b] for e in result.elements}
+    assert "div#paused" not in by_el
+    assert by_el["div#rate1"][0] < by_el["div#rate1"][2] < by_el["div#rate1"][-1]
+    # rate2 (duration 2s at rate 2 -> finishes at 1.0s) reaches x=408 by frame 2 (t=1.0s).
+    assert by_el["div#rate2"][2] == pytest.approx(408, abs=2)
+    assert by_el["div#rate2"][3] == pytest.approx(408, abs=2)
+    # reversed starts at x=408 and moves left toward x=8.
+    assert by_el["div#reversed"][0] == pytest.approx(408, abs=2)
+    assert by_el["div#reversed"][2] == pytest.approx(208, abs=2)
+    assert by_el["div#reversed"][-1] < 30
+
+
+def test_animation_onfinish_and_finished_promise_fire(tmp_path):
+    # Regression (#5): seek() calls finish() past endTime so onfinish and await finished run.
+    html = (
+        "<!doctype html><style>div{width:40px;height:40px;background:red;margin:0 0 9px}</style>"
+        '<div id="one"></div><div id="two"></div><div id="three"></div>'
+        "<script>"
+        "const k=[{transform:'none'},{transform:'translateX(400px)'}],o={duration:500,fill:'both'};"
+        "const a=one.animate(k,o);"
+        "a.onfinish=()=>{three.style.transform='translateX(300px)'};"
+        "(async()=>{await a.finished; two.animate(k,o)})();"
+        "</script>"
+    )
+    page = tmp_path / "steps.html"
+    page.write_text(html, encoding="utf-8")
+    result = framesheet.inspect(page, duration=1.6, frames=9, heat_frames=0, out=tmp_path / "out")
+    by_el = {e.element: [round(b[0]) for b in e.boxes if b] for e in result.elements}
+    assert "div#two" in by_el
+    assert "div#three" in by_el
+    assert by_el["div#three"][-1] == pytest.approx(308, abs=2)
+    assert by_el["div#two"][-1] == pytest.approx(408, abs=2)
+
+
+def test_chained_animationend_is_deterministic(tmp_path):
+    # Regression (#6): animation started from animationend must be pinned at its first frame.
+    html = (
+        "<!doctype html><style>@keyframes a{to{transform:translateX(400px)}}"
+        "div{width:40px;height:40px;background:red}"
+        "#one,#two.go{animation:a .5s linear both}</style>"
+        '<div id="one"></div><div id="two"></div>'
+        "<script>one.addEventListener('animationend',()=>two.classList.add('go'))</script>"
+    )
+    page = tmp_path / "chain.html"
+    page.write_text(html, encoding="utf-8")
+    a = framesheet.inspect(
+        page, duration=1.6, frames=9, heat_frames=0, keep_frames=True, out=tmp_path / "a"
+    )
+    framesheet.inspect(
+        page, duration=1.6, frames=9, heat_frames=0, keep_frames=True, out=tmp_path / "b"
+    )
+    assert (tmp_path / "a" / "frames" / "frame_003.png").read_bytes() == (
+        tmp_path / "b" / "frames" / "frame_003.png"
+    ).read_bytes()
+    two = next(e for e in a.elements if e.element == "div#two")
+    xs = [round(box[0]) for box in two.boxes if box]
+    assert xs == sorted(xs)  # monotonic, never jumps backward on frame 4

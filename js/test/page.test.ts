@@ -194,4 +194,61 @@ describe("inspectPage", () => {
     expect([full.width, full.height]).toEqual([500, 250]); // fills the 500 px wide iframe
     expect(r.report.canvas).toEqual([0, 0, 500, 250]); // geometry is relative to the iframe
   });
+
+  it("restores paused, finished, running and looping animations after inspectPage (#13)", async () => {
+    const html = `<!doctype html><style>
+      @keyframes in { from { opacity: 0 } to { opacity: 1 } }
+      @keyframes spin { to { rotate: 1turn } }
+      div { width: 50px; height: 50px; background: red }
+      #finished { animation: in .4s linear both }
+      #paused { animation: in 4s linear both paused }
+      #running { animation: in 3s linear both }
+      #loop { animation: spin 5s linear infinite }
+    </style>
+    <div id="finished"></div><div id="paused"></div><div id="running"></div><div id="loop"></div>`;
+    await page.goto(await serve("/states", html));
+    await page.waitForTimeout(700);
+    await inspectPage(page, { frames: 4, heatFrames: 0 });
+    const after = await page.evaluate(() =>
+      Object.fromEntries(
+        document.getAnimations().map((a) => {
+          const el = (a.effect as KeyframeEffect).target as HTMLElement;
+          return [
+            el.id,
+            {
+              playState: a.playState,
+              currentTime: Math.round(Number(a.currentTime)),
+              opacity: Number(getComputedStyle(el).opacity),
+            },
+          ];
+        }),
+      ),
+    );
+    expect(after.paused.playState).toBe("paused");
+    expect(after.paused.currentTime).toBe(0);
+    expect(after.paused.opacity).toBe(0);
+    expect(after.finished.playState).toBe("finished");
+    expect(after.finished.opacity).toBe(1);
+    // #running (3s) was sought past its end (to ~5s): must stay finished, not restart from 0.
+    expect(after.running.playState).toBe("finished");
+    expect(after.running.opacity).toBe(1);
+    expect(after.loop.playState).toBe("running");
+  });
+
+  it("does not hang on off-screen lazy images and preserves onload handlers (#2)", async () => {
+    const html = `<!doctype html><style>
+      @keyframes a { to { transform: translateX(100px) } }
+      #b { width: 40px; height: 40px; background: red; animation: a 1s linear infinite }
+    </style>
+    <div id="b"></div><div style="height:6000px"></div>
+    <img id="lazy" loading="lazy" width="50" height="50" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>">
+    <script>window.__ownHandler = () => {}; document.getElementById("lazy").onload = window.__ownHandler;</script>`;
+    await page.goto(await serve("/lazy", html));
+    const r = await inspectPage(page, { frames: 3, heatFrames: 0, timeout: 5000 });
+    expect(r.report.duration.seconds).toBeCloseTo(1);
+    const preserved = await page.evaluate(
+      () => (document.getElementById("lazy") as HTMLImageElement).onload === (window as unknown as { __ownHandler: unknown }).__ownHandler,
+    );
+    expect(preserved).toBe(true);
+  });
 });

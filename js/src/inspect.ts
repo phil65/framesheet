@@ -316,7 +316,7 @@ export async function inspect(source: string, options: InspectOptions = {}): Pro
     const response = await page.goto(src.url, { waitUntil: "load" });
     let text = src.text;
     if (text === null && response) text = await response.text().catch(() => null);
-    const driver = new Driver(page, page.mainFrame(), true);
+    const driver = new Driver(page, page.mainFrame(), true, null, options.timeout ?? 30_000);
     await driver.inject();
     await driver.start();
     const isSvgDoc = Boolean(await driver.js("window.__framesheet.isSvgDoc"));
@@ -450,7 +450,7 @@ export async function inspectPage(page: Page, options: InspectPageOptions = {}):
       ? ((await locator.elementHandle({ timeout: options.timeout ?? 30_000 })) as ElementHandle<Element>)
       : null;
     const frame = handle ? ((await handle.ownerFrame()) ?? page.mainFrame()) : page.mainFrame();
-    driver = new Driver(page, frame, clockControlled);
+    driver = new Driver(page, frame, clockControlled, null, options.timeout ?? 30_000);
     await driver.inject();
     await driver.scope(handle);
     await driver.start();
