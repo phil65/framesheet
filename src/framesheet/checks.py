@@ -19,6 +19,10 @@ if TYPE_CHECKING:
 SVG_NS = "http://www.w3.org/2000/svg"
 LARGE_SVG_KB = 100
 _URL_REF = re.compile(r"url\(\s*['\"]?#([^)'\"]+)['\"]?\s*\)")
+_CSS_LOCAL_URLS = re.compile(
+    r"""@namespace\b[^;]*;|url\(\s*(?:"data:[^"]*"|'data:[^']*'|data:[^)]*)\s*\)""",
+    re.IGNORECASE,
+)
 _POSITIVE_CLOCK = re.compile(r"^([0-9]*\.?[0-9]+)(ms|s)?$")
 _KEYFRAMES = re.compile(r"@keyframes[^{]*\{((?:[^{}]*\{[^}]*\})*)[^}]*\}", re.S)
 
@@ -42,7 +46,7 @@ def check_css(css: str, *, svg: bool) -> list[Finding]:
     css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
     if not css.strip():
         return out
-    if re.search(r"@import\s+url\(|https?://", css):
+    if re.search(r"@import\s+url\(|https?://", _CSS_LOCAL_URLS.sub("", css)):
         out.append(
             _finding(
                 "warning",
@@ -157,7 +161,11 @@ def check_svg_source(raw: str) -> list[Finding]:
                         _label(tag, el.attrib),
                     )
                 )
-            if re.search(r"https?://", value) and attr != "xmlns":
+            if (
+                re.search(r"https?://", value)
+                and attr != "xmlns"
+                and not value.lstrip().lower().startswith("data:")
+            ):
                 out.append(
                     _finding(
                         "warning",
@@ -214,8 +222,14 @@ class _HTMLCollector(HTMLParser):
         self.refs: set[str] = set()
         self.css: list[str] = []
         self._in_style = False
+        self._template_depth = 0
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "template":
+            self._template_depth += 1
+            return
+        if self._template_depth > 0:
+            return
         self._in_style = tag == "style"
         for name, value in attrs:
             if value is None:
@@ -228,11 +242,16 @@ class _HTMLCollector(HTMLParser):
                 self.refs.add(value[1:])
 
     def handle_endtag(self, tag: str) -> None:
+        if tag == "template" and self._template_depth > 0:
+            self._template_depth -= 1
+            return
+        if self._template_depth > 0:
+            return
         if tag == "style":
             self._in_style = False
 
     def handle_data(self, data: str) -> None:
-        if self._in_style:
+        if self._in_style and self._template_depth == 0:
             self.css.append(data)
 
 

@@ -85,3 +85,34 @@ def test_html_unclosed_style_is_checked():
     # so its CSS was never checked (the npm port's DOMParser sees it).
     html = "<!DOCTYPE html><p>x</p><style>@import url(https://x/f.css); .a{animation: s 1s}"
     assert codes(check_html_source(html)) == {"css-external", "no-reduced-motion"}
+
+
+def test_html_template_contents_are_ignored():
+    # Regression (#22): ids, refs and <style> inside inert <template> tags must be skipped
+    # to match the browser DOM and npm implementation.
+    html = (
+        "<!doctype html><title>x</title>"
+        '<template><b id="x"></b><style>.a{animation: s 1s}</style></template>'
+        '<template><i id="x"></i><svg><use href="#missing"/></svg></template>'
+        "<p>hi</p>"
+    )
+    assert check_html_source(html) == []
+
+
+def test_data_uri_and_css_namespace_are_not_external_urls():
+    # Regression (#23): data: URIs containing SVG xmlns and @namespace rules are local.
+    svg = SVG.format(
+        "<style>"
+        "@namespace svg url(http://www.w3.org/2000/svg);"
+        ".m{mask-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\")}"
+        ".n{background:url(data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>)}"
+        "</style>"
+        "<image href=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\"/>"
+    )
+    assert check_svg_source(svg) == []
+    # Real external URLs alongside data: URIs are still flagged.
+    mixed = SVG.format(
+        "<style>.m{mask-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\")}"
+        ".e{background:url(https://example.com/a.png)}</style>"
+    )
+    assert "css-external" in codes(check_svg_source(mixed))

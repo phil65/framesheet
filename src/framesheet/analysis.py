@@ -226,20 +226,30 @@ def check_parked(geo: Geometry) -> list[Finding]:
     """Small SVG elements sitting on the user-space origin (0,0), e.g. before ``begin``."""
     if geo.viewbox is None:
         return []
-    _, _, vw, vh = geo.viewbox
+    vx, vy, vw, vh = geo.viewbox
+    # If (0,0) lies clearly inside the viewBox (e.g. centred viewBox="-100 -100 200 200"),
+    # only report elements that sit at the origin in some frames and move elsewhere in others.
+    origin_inside = (
+        -vx > 0.05 * vw and vx + vw > 0.05 * vw and -vy > 0.05 * vh and vy + vh > 0.05 * vh
+    )
     hits: dict[int, list[int]] = {}
     for index, rects in geo.user.items():
         element = geo.elements.get(index)
         if element is None or element.tag in CONTAINERS:
             continue
+        present = 0
+        el_hits: list[int] = []
         for k, rect in enumerate(rects):
             if rect is None:
                 continue
+            present += 1
             x, y, w, h = rect
             small = w < SMALL_FRACTION * vw and h < SMALL_FRACTION * vh
             covers_origin = x <= TOLERANCE and y <= TOLERANCE and x + w >= 0 and y + h >= 0
             if small and covers_origin:
-                hits.setdefault(index, []).append(k)
+                el_hits.append(k)
+        if el_hits and not (origin_inside and len(el_hits) == present):
+            hits[index] = el_hits
     out = []
     for index in sorted(_leaves(geo, set(hits))):
         ks = hits[index]

@@ -251,18 +251,26 @@ export function checkOutside(geo: Geometry): Finding[] {
 /** Small SVG elements sitting on the user-space origin (0,0), e.g. before `begin`. */
 export function checkParked(geo: Geometry): Finding[] {
   if (geo.viewbox === null) return [];
-  const [, , vw, vh] = geo.viewbox;
+  const [vx, vy, vw, vh] = geo.viewbox;
+  // If (0,0) lies clearly inside the viewBox (e.g. centred viewBox="-100 -100 200 200"),
+  // only report elements that sit at the origin in some frames and move elsewhere in others.
+  const originInside =
+    -vx > 0.05 * vw && vx + vw > 0.05 * vw && -vy > 0.05 * vh && vy + vh > 0.05 * vh;
   const hits = new Map<number, number[]>();
   for (const [index, rects] of geo.user) {
     const element = geo.elements.get(index);
     if (!element || CONTAINERS.has(element.tag)) continue;
+    let present = 0;
+    const elHits: number[] = [];
     rects.forEach((rect, k) => {
       if (rect === null) return;
+      present++;
       const [x, y, w, h] = rect;
       const small = w < SMALL_FRACTION * vw && h < SMALL_FRACTION * vh;
       const coversOrigin = x <= TOLERANCE && y <= TOLERANCE && x + w >= 0 && y + h >= 0;
-      if (small && coversOrigin) (hits.get(index) ?? hits.set(index, []).get(index)!).push(k);
+      if (small && coversOrigin) elHits.push(k);
     });
+    if (elHits.length && !(originInside && elHits.length === present)) hits.set(index, elHits);
   }
   return [...leaves(geo, new Set(hits.keys()))].sort(byNumber).map((index) => {
     const times = timesAt(geo, hits.get(index)!);

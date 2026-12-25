@@ -208,6 +208,34 @@ def test_negative_at_is_rejected(tmp_path):
         framesheet.inspect(FIXTURES / "pipeline.svg", out=tmp_path, at=-1)
 
 
+def test_centered_viewbox_origin_is_not_false_parked(tmp_path):
+    # Regression (#15): a pulsing element centred on (0,0) in viewBox="-100 -100 200 200"
+    # is intended, whereas an element that parks at (0,0) and later moves away is still flagged.
+    centered = tmp_path / "centered.svg"
+    centered.write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-100 -100 200 200"><title>x</title>'
+        '<circle r="15" fill="red">'
+        '<animate attributeName="r" values="15;10;15" dur="2s" repeatCount="indefinite"/>'
+        "</circle></svg>",
+        encoding="utf-8",
+    )
+    r_ok = framesheet.inspect(centered, frames=4, heat_frames=0, out=tmp_path / "ok")
+    assert "parked-at-origin" not in _codes(r_ok)
+
+    parked = tmp_path / "centered_parked.svg"
+    parked.write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-100 -100 200 200"><title>x</title>'
+        '<defs><path id="p" d="M 40 40 L 80 80"/></defs>'
+        '<circle id="dot" r="8" fill="red">'
+        '<animateMotion dur="2s" begin="1s" repeatCount="indefinite">'
+        '<mpath href="#p"/></animateMotion>'
+        "</circle></svg>",
+        encoding="utf-8",
+    )
+    r_bad = framesheet.inspect(parked, frames=4, heat_frames=0, out=tmp_path / "bad")
+    assert "parked-at-origin" in _codes(r_bad)
+
+
 def test_lazy_image_below_fold_does_not_hang(tmp_path):
     # Regression (#2): off-screen loading="lazy" images never complete and used to hang forever.
     html = (
