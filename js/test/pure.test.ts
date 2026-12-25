@@ -4,7 +4,7 @@ import { autoTile, defaultColumns, sheetLayout } from "../src/compose.js";
 import type { AnimationTiming } from "../src/models.js";
 import { fixed, g, pct, pyRound } from "../src/pyfmt.js";
 import { looksLikeSvg, parseSize } from "../src/sources.js";
-import { detectDuration, FALLBACK_SECONDS, sampleTimes } from "../src/timing.js";
+import { detectDuration, FALLBACK_SECONDS, loopProbe, sampleTimes } from "../src/timing.js";
 
 function anim(
   duration: number,
@@ -85,6 +85,22 @@ describe("duration detection (port of tests/test_timing.py)", () => {
     expect(detectDuration([{ ...anim(2), kind: "smil", start: 1 }]).detail).toBe(
       "loop period 2s; + 1s positive begin/delay before the first loop (1 animation(s): smil)",
     );
+  });
+  it("preserves ms precision and probes steady-state cycles (#8, #18)", () => {
+    expect(detectDuration([anim(0.295)]).seconds).toBeCloseTo(0.295, 4);
+    expect(detectDuration([anim(0.25), anim(0.375)]).seconds).toBeCloseTo(0.75, 4);
+    const staggered = [anim(1.2, { start: 0 }), anim(1.2, { start: 0.2 }), anim(1.2, { start: 0.4 })];
+    const pStaggered = loopProbe(staggered, detectDuration(staggered));
+    expect([pStaggered.start, pStaggered.end, pStaggered.skipReason]).toEqual([0.4, 1.588, null]);
+    const intro = [anim(2.2), anim(3, { iterations: 1 })];
+    const pIntro = loopProbe(intro, detectDuration(intro));
+    expect(pIntro.start).toBe(3);
+    expect(pIntro.end).toBeCloseTo(5.1833, 4);
+    expect(pIntro.skipReason).toBeNull();
+    const slow = [anim(100)];
+    expect(loopProbe(slow, detectDuration(slow)).skipReason).toContain("60s");
+    const incomm = [anim(1.7), anim(2.3)];
+    expect(loopProbe(incomm, detectDuration(incomm)).skipReason).toContain("common multiple");
   });
 });
 

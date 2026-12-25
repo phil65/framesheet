@@ -29,7 +29,7 @@ import { asRect } from "./models.js";
 import { decode, diffStats, type Frame, MotionAccumulator, toCss } from "./pixels.js";
 import { fixed, g, pct, pyRound } from "./pyfmt.js";
 import { defaultSize, resolveSource, type Source, VIRTUAL_ORIGIN } from "./sources.js";
-import { detectDuration, epsilon, parseTimings, sampleTimes } from "./timing.js";
+import { detectDuration, type LoopProbe, loopProbe, parseTimings, sampleTimes } from "./timing.js";
 import { inspectVideo, type TimesSpec } from "./video.js";
 import { loadMarks } from "./marks.js";
 
@@ -523,18 +523,21 @@ async function pipeline(p: PipelineInput): Promise<Inspection> {
   const animations = parseTimings(await s.js<unknown[]>("window.__framesheet.timings()"));
   const info = detectDuration(animations, options.duration);
   const times = sampleTimes(info.seconds, frames);
-  const eps = pyRound(epsilon(info.seconds), 4);
+  const probe = loopProbe(animations, info);
   const targets = await s.js<Record<string, string[]>>("window.__framesheet.animatedTargets()");
   const canvas = asRect(await s.js<number[]>("window.__framesheet.canvasRect()"));
   const viewbox = await s.js<number[] | null>("window.__framesheet.viewBox()");
 
-  const measured = new Set([...times, eps, at]);
+  const probeTimes = new Set(
+    probe.start !== null && probe.step !== null && probe.end !== null ? [probe.start, probe.step, probe.end] : [],
+  );
+  const measured = new Set([...times, at]);
   const extra = new Set(Array.from({ length: heatFrames }, (_, i) => pyRound((info.seconds * i) / heatFrames, 4)));
   const last = times[times.length - 1];
   const snaps = new Map<number, Snapshot>();
   const decoded = new Map<number, Frame>();
   const motion = new MotionAccumulator();
-  for (const t of [...new Set([...measured, ...extra])].sort((a, b) => a - b)) {
+  for (const t of [...new Set([...measured, ...extra, ...probeTimes])].sort((a, b) => a - b)) {
     let png: Buffer;
     if (measured.has(t)) {
       const snap = await s.snapshot(t, p.overflow);
@@ -543,10 +546,10 @@ async function pipeline(p: PipelineInput): Promise<Inspection> {
     } else {
       png = await s.screenshot(t);
     }
-    const isSheetFrame = measured.has(t);
-    if (t <= last || isSheetFrame) {
+    const keepDecoded = measured.has(t) || probeTimes.has(t);
+    if (t <= last || keepDecoded) {
       const frame = decode(png);
-      if (isSheetFrame) decoded.set(t, frame);
+      if (keepDecoded) decoded.set(t, frame);
       if (t <= last) motion.add(frame);
     }
   }
@@ -561,7 +564,7 @@ async function pipeline(p: PipelineInput): Promise<Inspection> {
   const moving = metrics.some((m) => m.changed_ratio > 0);
   const findings = await runStaticChecks(p.renderer.page, p.kind, p.source, pageIds);
   findings.push(...motionFindings(info, moving));
-  const loop = loopInfo(info, moving, decoded.get(times[0])!, decoded.get(eps)!, sheetFrames[sheetFrames.length - 1], p.dsf);
+  const loop = loopInfo(probe, moving, decoded, p.dsf);
   if (loop.checked && loop.seamless === false) {
     findings.push({
       severity: "warning",
@@ -569,7 +572,7 @@ async function pipeline(p: PipelineInput): Promise<Inspection> {
       message: `The loop jumps at the cycle end: ${loop.detail}.`,
       check: "render",
       element: null,
-      times: [last, 0],
+      times: [probe.end!, probe.start!],
     });
   }
   const geo = Geometry.build(description, sheetSnaps, {
@@ -703,13 +706,13 @@ function motionFindings(info: DurationInfo, moving: boolean): Finding[] {
   return [];
 }
 
-function loopInfo(info: DurationInfo, moving: boolean, first: Frame, afterFirst: Frame, last: Frame, scale: number): LoopInfo {
+function loopInfo(probe: LoopProbe, moving: boolean, decoded: Map<number, Frame>, scale: number): LoopInfo {
   const base = { seamless: null, seam_ratio: null, step_ratio: null, seam_box: null };
   if (!moving) return { checked: false, ...base, detail: "no motion" };
-  if (!info.looping) return { checked: false, ...base, detail: "finite animation (does not repeat)" };
-  if (info.method === "fallback") {
-    return { checked: false, ...base, detail: "cycle length unknown (JS-driven); pass --duration" };
-  }
+  if (probe.skipReason !== null) return { checked: false, ...base, detail: probe.skipReason };
+  const first = decoded.get(probe.start!)!;
+  const afterFirst = decoded.get(probe.step!)!;
+  const last = decoded.get(probe.end!)!;
   const [seam, box] = diffStats(last, first);
   const [step] = diffStats(first, afterFirst);
   const seamless = seam <= SEAM_MIN_RATIO || seam <= SEAM_STEP_FACTOR * step + SEAM_MIN_RATIO / 2;
