@@ -173,14 +173,9 @@ def inspect(
         snaps: dict[float, Snapshot] = {}
         motion = compose.MotionAccumulator()
         probe_images: dict[float, Image.Image] = {}
-        probe_times = (
-            {probe.start, probe.step, probe.end}
-            if probe.start is not None and probe.step is not None and probe.end is not None
-            else set()
-        )
         measured = {*times, at}
         extra = {round(info.seconds * i / heat_frames, 4) for i in range(heat_frames)}
-        for t in sorted(measured | extra | probe_times):
+        for t in sorted(measured | extra | probe.times):
             if t in measured:
                 snaps[t] = s.snapshot(t, overflow=src.kind == "html")
                 image = snaps[t].image
@@ -188,7 +183,7 @@ def inspect(
                 image = s.screenshot(t)
             if t <= times[-1]:
                 motion.add(image)
-            if t in probe_times:
+            if t in probe.times:
                 probe_images[t] = image
         # After the samples: with the elements that scripts added on the way.
         description = s.js("() => window.__framesheet.describe()")
@@ -201,17 +196,15 @@ def inspect(
     moving = any(m.changed_ratio > 0 for m in metrics)
     findings = _static_findings(src.kind, text, page_ids)
     findings += _motion_findings(info, moving)
-    loop = _loop_info(probe, moving, probe_images, dsf)
-    if loop.checked and loop.seamless is False:
-        assert probe.end is not None
-        assert probe.start is not None
+    loop, seam = _loop_info(probe, moving, probe_images, dsf)
+    if seam is not None and loop.seamless is False:
         findings.append(
             Finding(
                 severity="warning",
                 code="non-seamless-loop",
                 message=f"The loop jumps at the cycle end: {loop.detail}.",
                 check="render",
-                times=[probe.end, probe.start],
+                times=[seam.end, seam.start],
             )
         )
     geo = analysis.Geometry.build(
@@ -324,19 +317,20 @@ def _loop_info(
     moving: bool,
     probe_images: dict[float, Image.Image],
     scale: float,
-) -> LoopInfo:
+) -> tuple[LoopInfo, timing.Seam | None]:
+    """The result for the worst seam: one that jumps, else the one that changes most."""
     if not moving:
-        return LoopInfo(checked=False, detail="no motion")
+        return LoopInfo(checked=False, detail="no motion"), None
     if probe.skip_reason is not None:
-        return LoopInfo(checked=False, detail=probe.skip_reason)
-    assert probe.start is not None
-    assert probe.step is not None
-    assert probe.end is not None
-    first = probe_images[probe.start]
-    after_first = probe_images[probe.step]
-    last = probe_images[probe.end]
-    seam, box = compose.diff_stats(last, first)
-    step, _ = compose.diff_stats(first, after_first)
+        return LoopInfo(checked=False, detail=probe.skip_reason), None
+    results = [(_seam_info(s, probe_images, scale), s) for s in probe.seams]
+    return max(results, key=lambda r: (not r[0].seamless, r[0].seam_ratio or 0.0))
+
+
+def _seam_info(at: timing.Seam, probe_images: dict[float, Image.Image], scale: float) -> LoopInfo:
+    first = probe_images[at.start]
+    seam, box = compose.diff_stats(probe_images[at.end], first)
+    step, _ = compose.diff_stats(first, probe_images[at.step])
     seamless = seam <= SEAM_MIN_RATIO or seam <= SEAM_STEP_FACTOR * step + SEAM_MIN_RATIO / 2
     detail = (
         f"last frame -> first frame changes {seam:.2%} of pixels, "

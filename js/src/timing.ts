@@ -9,6 +9,10 @@ export const MAX_SECONDS = 60.0;
 export const LCM_FACTOR = 4;
 /** One 60 fps frame: the last tile and the loop probe sit this far before the cycle end. */
 export const EPSILON = 1 / 60;
+/** Loops with more different delays are checked at this many of their restarts. */
+export const MAX_SEAMS = 8;
+/** Restarts this close (in seconds) to the start of the cycle count as part of it. */
+export const RESTART_TOLERANCE = 0.0005;
 
 /** Normalise raw runtime output (`window.__framesheet.timings()`) to full records. */
 export function parseTimings(raw: unknown[]): AnimationTiming[] {
@@ -46,43 +50,66 @@ function lcm(periods: number[]): number {
   return cur / 1000;
 }
 
-/** Where to measure the loop seam (or why no complete cycle can be checked). */
+/** A time at which a loop starts over: `end` -> `start` should look like one step. */
+export interface Seam {
+  end: number;
+  start: number;
+  step: number;
+}
+
+/** Where to measure the loop seams (or why no complete cycle can be checked). */
 export interface LoopProbe {
-  start: number | null;
-  step: number | null;
-  end: number | null;
+  seams: Seam[];
   skipReason: string | null;
 }
 
-/** Return the steady-state repeating cycle `[start, start + cycle]` for loop checking. */
+/**
+ * The seams of one cycle, after all delays and finite animations (the page repeats then).
+ *
+ * Every loop can jump only where it starts over itself. With different delays, or after an
+ * intro, that is not where the cycle starts, so each of these times gets a probe.
+ */
 export function loopProbe(animations: AnimationTiming[], info: DurationInfo): LoopProbe {
-  const skip = (skipReason: string): LoopProbe => ({ start: null, step: null, end: null, skipReason });
-  if (!info.looping) return skip("finite animation (does not repeat)");
+  const skip = (skipReason: string): LoopProbe => ({ seams: [], skipReason });
   if (info.method === "fallback") return skip("cycle length unknown (JS-driven); pass --duration");
+  if (!info.looping) return skip("finite animation (does not repeat)");
   if (info.method === "override") {
     const eps = epsilon(info.seconds);
-    return { start: 0, step: pyRound(eps, 4), end: pyRound(info.seconds - eps, 4), skipReason: null };
+    return { seams: [{ end: pyRound(info.seconds - eps, 4), start: 0, step: pyRound(eps, 4) }], skipReason: null };
   }
-  const infinite = animations.filter((a) => a.iterations === null);
-  const finite = animations.filter((a) => a.iterations !== null && a.end !== null);
+  const infinite = animations.filter((a) => a.iterations === null && a.period > 0);
   const periods = [...new Set(infinite.map((a) => pyRound(a.period, 3)))].sort((a, b) => a - b);
-  if (periods.length === 0) return skip("finite animation (does not repeat)");
-  const cycle = lcm(periods);
-  const longest = periods[periods.length - 1];
-  if (periods.length > 1 && (cycle > LCM_FACTOR * longest || cycle > MAX_SECONDS)) {
+  const cycle = periods.length ? lcm(periods) : 0;
+  const ends = animations.filter((a) => a.iterations !== null).map((a) => a.end ?? 0);
+  const start = Math.max(0, ...infinite.map((a) => a.start), ...ends);
+  if (cycle <= 0) return skip("zero-length loop");
+  if (periods.length > 1 && (cycle > LCM_FACTOR * periods[periods.length - 1] || cycle > MAX_SECONDS)) {
     return skip("multiple loop periods without a short common multiple");
   }
-  const warmup = Math.max(...infinite.map((a) => a.start), 0);
-  const finiteEnd = finite.length ? Math.max(...finite.map((a) => a.end ?? 0)) : 0;
-  const start = Math.max(0, warmup, finiteEnd);
-  if (start + cycle > MAX_SECONDS) return skip(`cycle exceeds ${g(MAX_SECONDS)}s cap`);
+  if (start + cycle > MAX_SECONDS) return skip(`no complete cycle within ${g(MAX_SECONDS)}s`);
   const eps = epsilon(cycle);
-  return {
-    start: pyRound(start, 4),
-    step: pyRound(start + eps, 4),
-    end: pyRound(start + cycle - eps, 4),
-    skipReason: null,
-  };
+  const seams = restarts(infinite, start, cycle, eps).map((offset): Seam => {
+    // At the end of the cycle the frame at its start is the same. Elsewhere it's taken
+    // 0.1 ms late: a rounded time may otherwise be just before the restart.
+    const first = offset === cycle ? start : start + offset + 0.0001;
+    return { end: pyRound(start + offset - eps, 4), start: pyRound(first, 4), step: pyRound(first + eps, 4) };
+  });
+  return { seams, skipReason: null };
+}
+
+/** Seconds after `start` at which loops start over, at most `MAX_SEAMS` of them. */
+function restarts(infinite: AnimationTiming[], start: number, cycle: number, eps: number): number[] {
+  const offsets = new Set<number>();
+  for (const a of infinite) {
+    const elapsed = (start - a.start) % a.period;
+    let offset = a.period - elapsed;
+    if (Math.min(elapsed, offset) < RESTART_TOLERANCE) offset = cycle;
+    else if (offset < eps) offset += a.period; // the frame before it would be before `start`
+    offsets.add(pyRound(offset, 4));
+  }
+  const out = [...offsets].sort((a, b) => a - b);
+  if (out.length <= MAX_SEAMS) return out;
+  return Array.from({ length: MAX_SEAMS }, (_, i) => out[Math.floor((i * out.length) / MAX_SEAMS)]);
 }
 
 /**

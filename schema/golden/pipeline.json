@@ -564,10 +564,10 @@
   "loop": {
     "checked": true,
     "seamless": true,
-    "seam_ratio": 0.00064,
-    "step_ratio": 0.00066,
+    "seam_ratio": 0.00566,
+    "step_ratio": 0.00283,
     "seam_box": null,
-    "detail": "last frame -> first frame changes 0.06% of pixels, one normal step changes 0.07%"
+    "detail": "last frame -> first frame changes 0.57% of pixels, one normal step changes 0.28%"
   },
   "console_errors": [],
   "video": null,

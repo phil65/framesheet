@@ -67,6 +67,7 @@ def test_raf_canvas_animation_is_frame_accurate(inspected):
     result = inspected("raf_canvas.html")
     assert result.duration.method == "fallback"
     assert "js-driven-motion" in _codes(result)
+    assert "--duration" in result.loop.detail
     assert any(f.changed_ratio > 0 for f in result.frames[1:])
 
 
@@ -457,6 +458,21 @@ def test_staggered_delays_intro_and_long_period_are_not_false_loop_jumps(tmp_pat
     r_slow = framesheet.inspect(slow, frames=4, heat_frames=0, out=tmp_path / "out_slow")
     assert r_slow.loop.checked is False
     assert "non-seamless-loop" not in _codes(r_slow)
+
+
+def test_jump_of_a_loop_with_another_start_is_found(tmp_path):
+    # The boxes restart at 1 s and 1.5 s: only the first one jumps, in the middle of the cycle
+    page = (
+        "<!doctype html><style>@media (prefers-reduced-motion:reduce){*{animation:none}}"
+        "@keyframes m{to{transform:translateX(600px)}} @keyframes p{50%{opacity:.2}}"
+        "i{display:block;width:90px;height:90px;margin:20px;background:red}"
+        "#a{animation:m 1s linear infinite} #b{animation:p 1s linear .5s infinite}</style>"
+        "<i id=a></i><i id=b></i>"
+    )
+    result = framesheet.inspect(page, frames=4, heat_frames=0, out=tmp_path)
+    assert result.loop.seamless is False
+    [jump] = [f for f in result.findings if f.code == "non-seamless-loop"]
+    assert jump.times == [0.99, 1.0001]
 
 
 def test_short_jumping_loop_295ms_is_detected(tmp_path):

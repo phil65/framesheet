@@ -29,7 +29,7 @@ import { asRect } from "./models.js";
 import { decode, diffStats, type Frame, MotionAccumulator, toCss } from "./pixels.js";
 import { fixed, g, pct, pyRound } from "./pyfmt.js";
 import { defaultSize, resolveSource, type Source, VIRTUAL_ORIGIN } from "./sources.js";
-import { detectDuration, type LoopProbe, loopProbe, parseTimings, sampleTimes } from "./timing.js";
+import { detectDuration, type LoopProbe, loopProbe, parseTimings, sampleTimes, type Seam } from "./timing.js";
 import { inspectVideo, type TimesSpec } from "./video.js";
 import { loadMarks } from "./marks.js";
 
@@ -539,9 +539,7 @@ async function pipeline(p: PipelineInput): Promise<Inspection> {
   const canvas = asRect(await s.js<number[]>("window.__framesheet.canvasRect()"));
   const viewbox = await s.js<number[] | null>("window.__framesheet.viewBox()");
 
-  const probeTimes = new Set(
-    probe.start !== null && probe.step !== null && probe.end !== null ? [probe.start, probe.step, probe.end] : [],
-  );
+  const probeTimes = new Set(probe.seams.flatMap((seam) => [seam.end, seam.start, seam.step]));
   const measured = new Set([...times, at]);
   const extra = new Set(Array.from({ length: heatFrames }, (_, i) => pyRound((info.seconds * i) / heatFrames, 4)));
   const last = times[times.length - 1];
@@ -575,15 +573,15 @@ async function pipeline(p: PipelineInput): Promise<Inspection> {
   const moving = metrics.some((m) => m.changed_ratio > 0);
   const findings = await runStaticChecks(p.renderer.page, p.kind, p.source, pageIds);
   findings.push(...motionFindings(info, moving));
-  const loop = loopInfo(probe, moving, decoded, p.dsf);
-  if (loop.checked && loop.seamless === false) {
+  const [loop, seam] = loopInfo(probe, moving, decoded, p.dsf);
+  if (seam !== null && loop.seamless === false) {
     findings.push({
       severity: "warning",
       code: "non-seamless-loop",
       message: `The loop jumps at the cycle end: ${loop.detail}.`,
       check: "render",
       element: null,
-      times: [probe.end!, probe.start!],
+      times: [seam.end, seam.start],
     });
   }
   const geo = Geometry.build(description, sheetSnaps, {
@@ -724,15 +722,28 @@ function motionFindings(info: DurationInfo, moving: boolean): Finding[] {
   return [];
 }
 
-function loopInfo(probe: LoopProbe, moving: boolean, decoded: Map<number, Frame>, scale: number): LoopInfo {
+/** The result for the worst seam: one that jumps, else the one that changes most. */
+function loopInfo(
+  probe: LoopProbe,
+  moving: boolean,
+  decoded: Map<number, Frame>,
+  scale: number,
+): [LoopInfo, Seam | null] {
   const base = { seamless: null, seam_ratio: null, step_ratio: null, seam_box: null };
-  if (!moving) return { checked: false, ...base, detail: "no motion" };
-  if (probe.skipReason !== null) return { checked: false, ...base, detail: probe.skipReason };
-  const first = decoded.get(probe.start!)!;
-  const afterFirst = decoded.get(probe.step!)!;
-  const last = decoded.get(probe.end!)!;
-  const [seam, box] = diffStats(last, first);
-  const [step] = diffStats(first, afterFirst);
+  if (!moving) return [{ checked: false, ...base, detail: "no motion" }, null];
+  if (probe.skipReason !== null) return [{ checked: false, ...base, detail: probe.skipReason }, null];
+  const results = probe.seams.map((seam): [LoopInfo, Seam] => [seamInfo(seam, decoded, scale), seam]);
+  return results.reduce((worst, r) => (badness(r[0]) > badness(worst[0]) ? r : worst));
+}
+
+function badness(info: LoopInfo): number {
+  return (info.seamless ? 0 : 1) * 2 + (info.seam_ratio ?? 0);
+}
+
+function seamInfo(at: Seam, decoded: Map<number, Frame>, scale: number): LoopInfo {
+  const first = decoded.get(at.start)!;
+  const [seam, box] = diffStats(decoded.get(at.end)!, first);
+  const [step] = diffStats(first, decoded.get(at.step)!);
   const seamless = seam <= SEAM_MIN_RATIO || seam <= SEAM_STEP_FACTOR * step + SEAM_MIN_RATIO / 2;
   const detail = `last frame -> first frame changes ${pct(seam, 2)} of pixels, one normal step changes ${pct(step, 2)}`;
   const seamBox: Rect | null = seamless ? null : toCss(box, scale);
