@@ -35,7 +35,7 @@ export interface Snapshot extends FrameGeometry {
 
 type FS = {
   __framesheet: {
-    seek(t: number): boolean;
+    seek(t: number): Promise<boolean>;
     scope(el: Element | null): boolean;
   };
 };

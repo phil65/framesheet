@@ -402,6 +402,16 @@
     return out;
   }
 
+  // play(), reverse() and updatePlaybackRate() of the page take effect at the next real
+  // frame: until then `playbackRate` is the old one.
+  async function seekSettled(t) {
+    const pending = document.getAnimations().filter(
+      (a) => a.pending && a.timeline === document.timeline && !settleAnims.has(a),
+    );
+    await Promise.allSettled(pending.map((a) => a.ready));
+    return seek(t);
+  }
+
   // Wait for real (compositor) frames. requestAnimationFrame and timers are faked by the
   // Playwright clock, but Web Animations still tick on the real document timeline.
   // If an event handler (animationend, onfinish) starts an animation during settle, a new
@@ -422,7 +432,7 @@
           && a.playState === "running" && a.playbackRate !== 0,
       );
       if (!hasNew) break;
-      seek(lastSeekT);
+      await seekSettled(lastSeekT);
     }
     return true;
   }
@@ -492,7 +502,7 @@
   }
 
   window.__framesheet = {
-    isSvgDoc, timings, seek, settle, measure, describe, animatedTargets, canvasRect, viewBox, htmlOverflow,
+    isSvgDoc, timings, seek: seekSettled, settle, measure, describe, animatedTargets, canvasRect, viewBox, htmlOverflow,
     isReady, ready, scope, resume,
     hasScript: () => document.querySelectorAll("script").length > 0,
     canvasCount: () => document.querySelectorAll("canvas").length,
