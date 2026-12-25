@@ -99,9 +99,9 @@ export interface InspectOptions extends SampleOptions {
   /** Passed to `chromium.launch()` when no `browser` is given (args are added to LAUNCH_ARGS). */
   launchOptions?: LaunchOptions;
   /**
-   * Abort every HTTP(S) request except the input itself (`data:`/`blob:` URLs still work)
-   * and close every WebSocket. Recommended for untrusted markup (e.g. agent output in a
-   * server). Default false.
+   * Keep the page off the network: only the input itself is loaded (`data:`/`blob:` URLs still
+   * work), WebSockets fail and `RTCPeerConnection` is missing. Works with a `browser` of your
+   * own too. Recommended for untrusted markup (e.g. agent output in a server). Default false.
    */
   blockNetwork?: boolean;
   /** Videos: one tile every this many seconds (instead of `frames`). */
@@ -303,17 +303,19 @@ export async function inspect(source: string, options: InspectOptions = {}): Pro
       reducedMotion: "no-preference",
       locale: "en-US",
       timezoneId: "UTC",
+      ...(options.blockNetwork ? { proxy: NO_NETWORK } : {}),
     });
     const page = await context.newPage();
     page.setDefaultTimeout(options.timeout ?? 30_000);
     const consoleErrors: string[] = [];
     listenForErrors(page, consoleErrors);
-    await serve(context, src, options.blockNetwork ?? false);
+    const url = options.blockNetwork ? await blockNetwork(context, src, renderer.page, options.timeout ?? 30_000) : src.url;
+    await serve(context, src);
     // pauseAt() installs the fake clock itself. A separate install() first would let the
     // real time between the two calls leak into performance.now() (Playwright replays it
     // as running time), shifting rAF-driven frames from run to run.
     await page.clock.pauseAt(EPOCH + 1000);
-    const response = await page.goto(src.url, { waitUntil: "load" });
+    const response = await page.goto(url, { waitUntil: "load" });
     let text = src.text;
     if (text === null && response) text = await response.text().catch(() => null);
     const driver = new Driver(page, page.mainFrame(), true, null, options.timeout ?? 30_000);
@@ -344,32 +346,49 @@ export async function inspect(source: string, options: InspectOptions = {}): Pro
   }
 }
 
-async function serve(context: BrowserContext, src: Source, blockNetwork: boolean): Promise<void> {
-  if (src.body !== undefined) {
-    const body = src.body;
-    const type = src.kind === "svg" ? "image/svg+xml" : "text/html";
-    await context.route(src.url, (route) => route.fulfill({ status: 200, contentType: `${type}; charset=utf-8`, body }));
-  }
-  if (blockNetwork) {
-    const bare = (u: string): string => {
-      try {
-        const parsed = new URL(u);
-        parsed.hash = "";
-        return parsed.href;
-      } catch {
-        return u;
-      }
-    };
-    const allowed = bare(src.url);
-    await context.route(
-      (url) => bare(url.href) !== allowed && !url.href.startsWith(`${VIRTUAL_ORIGIN}/input.`),
-      (route) => route.abort("blockedbyclient"),
-    );
-    // route() only sees HTTP(S); WebSockets need their own handler (Playwright >= 1.48).
-    if (typeof context.routeWebSocket === "function") {
-      await context.routeWebSocket(/.*/, (ws) => ws.close({ code: 1008, reason: "blocked by framesheet" }));
-    }
-  }
+/** Answers a markup string (files and URLs are loaded by the browser). */
+async function serve(context: BrowserContext, src: Source): Promise<void> {
+  if (src.body === undefined) return;
+  const body = src.body;
+  const type = src.kind === "svg" ? "image/svg+xml" : "text/html";
+  await context.route(src.url, (route) => route.fulfill({ status: 200, contentType: `${type}; charset=utf-8`, body }));
+}
+
+/**
+ * Context proxy for `blockNetwork`: nothing listens there. Everything that Chromium's network
+ * stack sends for the context ends here, also what `route()` never sees (requests and sockets of
+ * workers, speculation rules, WebTransport, DNS lookups). `<-loopback>`: localhost is no exception.
+ */
+const NO_NETWORK = { server: "http://127.0.0.1:9", bypass: "<-loopback>" };
+
+/**
+ * Block what the {@link NO_NETWORK} proxy doesn't, and load a URL input from outside of the
+ * context. Returns the URL to open.
+ */
+async function blockNetwork(context: BrowserContext, src: Source, outside: Page, timeout: number): Promise<string> {
+  // WebRTC sends UDP past the proxy. It exists in windows only, and init scripts run in all of
+  // them (iframes and popups too) before the page can reach them.
+  await context.addInitScript(() => {
+    for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection"]) Reflect.deleteProperty(window, name);
+  });
+  // Local files, and a clear error (ERR_BLOCKED_BY_CLIENT) for ordinary requests.
+  await context.route(
+    (url) => url.protocol !== "file:" || withoutHash(url.href) !== src.url,
+    (route) => route.abort("blockedbyclient"),
+  );
+  if (src.url.startsWith(VIRTUAL_ORIGIN) || src.url.startsWith("file:")) return src.url;
+  const response = await outside.request.get(src.url, { timeout });
+  const url = new URL(response.url()); // after redirects
+  url.hash ||= new URL(src.url).hash;
+  const page = withoutHash(url.href);
+  await context.route((u) => withoutHash(u.href) === page, (route) => route.fulfill({ response }));
+  return url.href;
+}
+
+function withoutHash(href: string): string {
+  const url = new URL(href);
+  url.hash = "";
+  return url.href;
 }
 
 const PREPARED_FLAG = "__framesheetPrepared";

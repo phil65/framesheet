@@ -1,5 +1,6 @@
 // End-to-end: real Chromium, the deliberately flawed fixtures of the Python test suite.
 import { mkdtempSync, readFileSync } from "node:fs";
+import { createSocket } from "node:dgram";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -221,6 +222,97 @@ describe("inspect() on the Python fixtures", () => {
       expect(hits).toEqual([]);
       await inspect(url, opts); // control: without blocking, all three reach the server
       expect(new Set(hits)).toEqual(new Set(["http /img.png", "http /fetch", "ws /ws"]));
+    } finally {
+      server.close();
+    }
+  });
+
+  it("blockNetwork also covers workers, WebRTC, WebTransport and speculation rules", async () => {
+    const arrived = new Set<string>();
+    let all = () => {};
+    const see = (what: string) => {
+      arrived.add(what);
+      if (expected.every((e) => arrived.has(e))) all();
+    };
+    const listener = createServer((req, res) => {
+      see(`http ${req.url}`);
+      res.end();
+    });
+    listener.on("connection", () => see("a connection"));
+    listener.on("upgrade", (req, socket) => {
+      see(`ws ${req.url}`);
+      socket.destroy();
+    });
+    listener.on("clientError", (_err, socket) => {
+      see("webrtc tcp"); // not HTTP
+      socket.destroy();
+    });
+    await new Promise<void>((r) => listener.listen(0, "127.0.0.1", r));
+    const { port } = listener.address() as AddressInfo;
+    const udp = createSocket("udp4");
+    udp.on("message", (m) => see(m.length < 1000 ? "webrtc udp" : "webtransport")); // QUIC starts with >= 1200 bytes
+    await new Promise<void>((r) => udp.bind(0, "127.0.0.1", r));
+    const udpPort = udp.address().port;
+
+    const expected = ["http /img", "http /prefetch", "ws /worker", "ws /shared", "ws /service", "webrtc udp", "webrtc tcp", "webtransport"];
+    const rtc =
+      `try{const c=new RTCPeerConnection({iceServers:[{urls:"stun:127.0.0.1:${udpPort}"},` +
+      `{urls:"turn:127.0.0.1:${port}?transport=tcp",username:"u",credential:"c"}]});` +
+      `c.createDataChannel("d");c.createOffer().then((o)=>c.setLocalDescription(o))}catch{}`;
+    const script = (path: string) => `URL.createObjectURL(new Blob(['new WebSocket("ws://127.0.0.1:${port}/${path}")']))`;
+    const html = `<!DOCTYPE html><img src="http://127.0.0.1:${port}/img"><img src="/wait">
+      <script type="speculationrules">{"prefetch":[{"source":"list","urls":["http://127.0.0.1:${port}/prefetch"]}]}</script>
+      <script>
+        new Worker(${script("worker")});
+        new SharedWorker(${script("shared")});
+        navigator.serviceWorker?.register("/service.js").catch(() => {});
+        if (window.WebTransport) new WebTransport("https://127.0.0.1:${udpPort}/").ready.catch(() => {});
+        ${rtc}
+      </script>
+      <iframe srcdoc='<script>${rtc}</script>'></iframe>`;
+    const server = createServer((req, res) => {
+      if (req.url === "/service.js") {
+        res.setHeader("content-type", "text/javascript");
+        res.end(`new WebSocket("ws://127.0.0.1:${port}/service")`);
+      } else if (req.url === "/wait") {
+        const timer = setTimeout(() => res.end(), 10_000);
+        all = () => {
+          clearTimeout(timer);
+          res.end();
+        };
+        see("the page");
+      } else {
+        res.setHeader("content-type", "text/html");
+        res.end(html);
+      }
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+    try {
+      const opts = { browser: browser(), frames: 2, heatFrames: 16, duration: 0.5 };
+      for (const source of [url, html]) {
+        await inspect(source, { ...opts, blockNetwork: true });
+        expect([...arrived]).toEqual([]);
+      }
+      await inspect(url, opts); // control: without blocking, everything arrives
+      expect([...arrived]).toEqual(expect.arrayContaining(expected));
+    } finally {
+      server.close();
+      listener.close();
+      udp.close();
+    }
+  });
+
+  it("blockNetwork follows redirects of the input", async () => {
+    const server = createServer((req, res) => {
+      if (req.url === "/old") res.writeHead(302, { location: "/new" }).end();
+      else res.setHeader("content-type", "text/html").end("<script>console.error(location.pathname + location.hash)</script>");
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/old#top`;
+    try {
+      const r = await inspect(url, { browser: browser(), blockNetwork: true, frames: 2, heatFrames: 0 });
+      expect(r.report.console_errors).toEqual(["console.error: /new#top"]);
     } finally {
       server.close();
     }

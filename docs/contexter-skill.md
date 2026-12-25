@@ -193,11 +193,11 @@ export async function withBrowser<T>(fn: (b: Browser) => Promise<T>, timeoutMs: 
 ### Sandboxing
 
 - Agent HTML may run scripts: that is the point for JS-driven animation, and it runs only
-  inside Chromium. `blockNetwork: true` aborts every HTTP(S) request except the input itself
-  (images, fonts, fetch/XHR) and closes every WebSocket: no exfiltration, no SSRF against
-  internal services. (DNS prefetch hints are not requests; the sidecar's network policy
-  covers those.) Markup is served from a virtual origin (`http://framesheet.invalid/`) through
-  `page.route`, never from disk.
+  inside Chromium. `blockNetwork: true` loads only the input itself: the page's
+  browser context uses a proxy that doesn't exist, which covers requests, WebSockets,
+  workers, WebTransport and DNS lookups, and `RTCPeerConnection` is removed: no
+  exfiltration, no SSRF against internal services. Markup is served from a virtual origin
+  (`http://framesheet.invalid/`) through `page.route`, never from disk.
 - Playwright launches Chromium with its sandbox **off** by default
   (`chromiumSandbox: false`). For untrusted content either enable it
   (`chromium.launch({ chromiumSandbox: true, args: LAUNCH_ARGS })`, which needs
