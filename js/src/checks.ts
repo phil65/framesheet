@@ -13,6 +13,7 @@ import { fixed } from "./pyfmt.js";
 export const SVG_NS = "http://www.w3.org/2000/svg";
 export const LARGE_SVG_KB = 100;
 const URL_REF = /url\(\s*['"]?#([^)'"]+)['"]?\s*\)/g;
+const CSS_LOCAL_URLS = /@namespace\b[^;]*;|url\(\s*(?:"data:[^"]*"|'data:[^']*'|data:[^)]*)\s*\)/gi;
 const POSITIVE_CLOCK = /^([0-9]*\.?[0-9]+)(ms|s)?$/;
 const KEYFRAMES = /@keyframes[^{]*\{((?:[^{}]*\{[^}]*\})*)[^}]*\}/g;
 const SVG_REF_TAGS = new Set(["use", "mpath", "textpath", "lineargradient", "radialgradient", "pattern"]);
@@ -90,7 +91,7 @@ export function checkCss(cssText: string, { svg }: { svg: boolean }): Finding[] 
   const out: Finding[] = [];
   const css = cssText.replace(/\/\*[\s\S]*?\*\//g, "");
   if (!css.trim()) return out;
-  if (/@import\s+url\(|https?:\/\//.test(css)) {
+  if (/@import\s+url\(|https?:\/\//.test(css.replace(CSS_LOCAL_URLS, ""))) {
     out.push(
       finding(
         "warning",
@@ -199,7 +200,7 @@ export function checkSvgParsed(raw: string, doc: ParsedDocument, pageIds: Iterab
           finding("error", "event-handler", `Inline event handler '${name}' on <${tag}> (stripped in <img>).`, labelOf(el)),
         );
       }
-      if (/https?:\/\//.test(value) && name !== "xmlns") {
+      if (/https?:\/\//.test(value) && name !== "xmlns" && !value.trimStart().toLowerCase().startsWith("data:")) {
         out.push(
           finding(
             "warning",

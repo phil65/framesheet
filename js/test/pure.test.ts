@@ -1,5 +1,6 @@
 // Pure logic: Python-compatible formatting, duration detection, layout (no browser).
 import { describe, expect, it } from "vitest";
+import { checkParked, Geometry } from "../src/analysis.js";
 import { autoTile, defaultColumns, sheetLayout } from "../src/compose.js";
 import type { AnimationTiming } from "../src/models.js";
 import { fixed, g, pct, pyRound } from "../src/pyfmt.js";
@@ -149,5 +150,34 @@ describe("sources and layout", () => {
     const custom = sheetLayout([400, 200], 4, { columns: 4, tile: 100 });
     expect(custom.width).toBe(Math.max(2 * 12 + 4 * 102 + 3 * 12, 560));
     expect(custom.height).toBe(66 + 2 * 12 + 50 + 2 + 34);
+  });
+
+  it("does not false-alarm parked-at-origin in centred viewBoxes (#15)", () => {
+    const mk = (boxes: [number, number, number, number][]) =>
+      Geometry.build(
+        [{ i: 0, tag: "circle", label: "circle[1]", svg: true, parent: -1 }],
+        boxes.map((b, k) => ({ t: k * 0.5, geometry: [[0, b, b, true]], overflow: [] })),
+        { canvas: [0, 0, 200, 200], viewbox: [-100, -100, 200, 200], targets: {}, animations: [], isSvgDoc: true },
+      );
+    // Stays centred at (0,0) across all frames -> not parked.
+    expect(
+      checkParked(
+        mk([
+          [-15, -15, 30, 30],
+          [-10, -10, 20, 20],
+          [-15, -15, 30, 30],
+        ]),
+      ),
+    ).toEqual([]);
+    // Sits at (0,0) then moves away -> still flagged.
+    expect(
+      checkParked(
+        mk([
+          [-8, -8, 16, 16],
+          [40, 40, 16, 16],
+          [60, 60, 16, 16],
+        ]),
+      ).map((f) => f.code),
+    ).toEqual(["parked-at-origin"]);
   });
 });

@@ -88,4 +88,26 @@ describe("static checks", () => {
       '<svg><use href="#gone"/></svg><style>.x { animation: y 1s }</style></body></html>';
     expect(codes(await html(raw))).toEqual(new Set(["duplicate-id", "broken-ref", "no-reduced-motion"]));
   });
+
+  it("ignores inert <template> contents in HTML (#22)", async () => {
+    const raw =
+      '<!doctype html><title>x</title><template><b id="x"></b></template><template><i id="x"></i></template><p>hi</p>';
+    expect(await html(raw)).toEqual([]);
+  });
+
+  it("does not flag data: URIs or @namespace rules as external URLs (#23)", async () => {
+    const raw = SVG(
+      "<style>" +
+        "@namespace svg url(http://www.w3.org/2000/svg);" +
+        '.m{mask-image:url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\'/%3E")}' +
+        "</style>" +
+        '<image href="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\'/%3E"/>',
+    );
+    expect(await svg(raw)).toEqual([]);
+    const mixed = SVG(
+      '<style>.m{mask-image:url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\'/%3E")}' +
+        ".e{background:url(https://example.com/a.png)}</style>",
+    );
+    expect(codes(await svg(mixed))).toContain("css-external");
+  });
 });
