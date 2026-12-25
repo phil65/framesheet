@@ -268,3 +268,40 @@ def test_video_only_options_are_rejected_for_svg(tmp_path):
         framesheet.inspect(
             FIXTURES / "square.webm", out=tmp_path, marks={"spans": [{"start": 1, "end": 0}]}
         )
+
+
+def test_gif_and_webp_zero_and_short_delays_clamp_to_100ms(tmp_path):
+    # Regression (#12): browsers show GIF/WebP delays <= 10 ms for 100 ms.
+    import re
+
+    from PIL import ImageDraw
+
+    frames_img = []
+    for i in range(10):
+        im = Image.new("RGB", (200, 60), "white")
+        ImageDraw.Draw(im).rectangle((i * 20, 10, i * 20 + 19, 50), fill="red")
+        frames_img.append(im)
+    base_gif = tmp_path / "d100.gif"
+    frames_img[0].save(base_gif, save_all=True, append_images=frames_img[1:], duration=100, loop=0)
+    raw = base_gif.read_bytes()
+    for delay_cs, expected_dur in ((0, 1.0), (1, 1.0), (2, 0.2)):
+        path = tmp_path / f"d{delay_cs * 10}.gif"
+        patched = re.sub(
+            rb"(\x21\xf9\x04.)..", lambda m, d=delay_cs: m[1] + bytes([d, 0]), raw, flags=re.S
+        )
+        path.write_bytes(patched)
+        res = framesheet.inspect(path, frames=4, heat_frames=8, out=tmp_path / f"out_{delay_cs}")
+        assert res.video is not None
+        assert res.video.media_duration == pytest.approx(expected_dur)
+        assert res.video.fps == pytest.approx(10 / expected_dur)
+        assert any(s.changed_ratio > 0 for s in res.video.samples[1:])
+
+    webp = tmp_path / "d0.webp"
+    frames_img[0].save(
+        webp, save_all=True, append_images=frames_img[1:], duration=0, loop=0, lossless=True
+    )
+    res_webp = framesheet.inspect(webp, frames=4, heat_frames=8, out=tmp_path / "out_webp")
+    assert res_webp.video is not None
+    assert res_webp.video.media_duration == pytest.approx(1.0)
+    assert res_webp.video.fps == pytest.approx(10.0)
+    assert any(s.changed_ratio > 0 for s in res_webp.video.samples[1:])
