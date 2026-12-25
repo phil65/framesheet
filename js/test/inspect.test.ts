@@ -307,11 +307,13 @@ describe("inspect() on the Python fixtures", () => {
     try {
       await inspect(svg, { browser: browser(), frames: 6, heatFrames: 0, keepFrames: true, out });
       writeFileSync(join(out, "frames", "notes.txt"), "keep me");
+      writeFileSync(join(out, "frames", "frame_final.png"), "not one of ours");
       await inspect(svg, { browser: browser(), frames: 3, heatFrames: 0, keepFrames: true, out });
       expect(readdirSync(join(out, "frames")).sort()).toEqual([
         "frame_000.png",
         "frame_001.png",
         "frame_002.png",
+        "frame_final.png",
         "notes.txt",
       ]);
     } finally {

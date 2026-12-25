@@ -220,3 +220,21 @@ def test_missing_input_continues_and_keeps_json_list_for_others(tmp_path):
     assert isinstance(reports, list)
     assert len(reports) == 2
     assert "Input not found" in result.stderr
+
+
+def test_error_messages_name_the_input_and_the_problem(tmp_path):
+    svg = tmp_path / "a.svg"
+    svg.write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"/>')
+    args = ["inspect", str(svg), "missing.svg", "--scale", "-1", "--json", "--out", str(tmp_path)]
+    result = runner.invoke(app, args)
+    assert result.exit_code == 2
+    assert f"error: {svg}: scale must be positive" in result.stderr
+    assert json.loads(result.stdout) == []
+    # the lines after the first one say what is wrong with the marks
+    marks = tmp_path / "marks.json"
+    marks.write_text('{"points": [{"t": "soon"}]}')
+    video = str(FIXTURES / "square.webm")
+    args = ["inspect", video, "--marks", str(marks), "--out", str(tmp_path / "video")]
+    result = runner.invoke(app, args)
+    assert result.exit_code == 2
+    assert "points.0.t" in result.stderr

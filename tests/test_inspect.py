@@ -252,11 +252,13 @@ def test_keep_frames_cleans_stale_frames_from_previous_run(tmp_path):
     framesheet.inspect(svg, frames=6, heat_frames=0, keep_frames=True, out=out)
     other = out / "frames" / "notes.txt"
     other.write_text("keep me", encoding="utf-8")
+    (out / "frames" / "frame_final.png").write_bytes(b"not one of ours")
     framesheet.inspect(svg, frames=3, heat_frames=0, keep_frames=True, out=out)
     assert sorted(p.name for p in (out / "frames").iterdir()) == [
         "frame_000.png",
         "frame_001.png",
         "frame_002.png",
+        "frame_final.png",
         "notes.txt",
     ]
 

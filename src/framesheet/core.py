@@ -400,7 +400,7 @@ def _write_images(
     if keep_frames:
         frames_dir = out_dir / "frames"
         if frames_dir.is_dir():
-            for old in frames_dir.glob("frame_*.png"):
+            for old in frames_dir.glob("frame_[0-9][0-9][0-9].png"):
                 if old.is_file():
                     old.unlink()
         for i, image in enumerate(images):

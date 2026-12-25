@@ -97,7 +97,8 @@ Options: `--frames/-n`, `--duration`, `--at`, `--size WxH`, `--scale`, `--out/-o
 `chrome`), `--json`. For videos also `--every`, `--times`, `--start`, `--end`, `--marks`,
 `--static-stretch` (see [Video input](#video-input)). The exit code is 1 if an error-level finding
 was reported (for example malformed XML or a broken `#id` reference), 2 for usage
-problems or a missing browser, 0 otherwise.
+problems, a missing browser or an input that can't be loaded (the other inputs are still
+inspected), 0 otherwise.
 
 Example summary:
 

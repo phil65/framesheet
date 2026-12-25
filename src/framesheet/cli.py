@@ -156,8 +156,12 @@ def inspect_cmd(
             typer.echo(f"error: {exc}", err=True)
             raise typer.Exit(2) from None
         except (FileNotFoundError, ValueError, PlaywrightError) as exc:
-            first_line = str(exc).splitlines()[0] if str(exc) else type(exc).__name__
-            typer.echo(f"error: {first_line}", err=True)
+            message = str(exc) or type(exc).__name__
+            if isinstance(exc, PlaywrightError):  # a call log follows
+                message = message.splitlines()[0]
+            if len(sources) > 1 and source not in message:
+                message = f"{source}: {message}"
+            typer.echo(f"error: {message}", err=True)
             failed = True
             continue
         results.append(result)
@@ -165,7 +169,7 @@ def inspect_cmd(
             typer.echo(result.summary())
             if len(sources) > 1:
                 typer.echo("")
-    if as_json and results:
+    if as_json and (results or len(sources) > 1):
         payload = [r.model_dump(mode="json") for r in results]
         sys.stdout.write(json.dumps(payload[0] if len(sources) == 1 else payload, indent=2) + "\n")
     if failed:

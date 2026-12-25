@@ -660,7 +660,7 @@ async function pipeline(p: PipelineInput): Promise<Inspection> {
       const framesDir = join(out, "frames");
       mkdirSync(framesDir, { recursive: true });
       for (const name of readdirSync(framesDir)) {
-        if (/^frame_.*\.png$/.test(name)) {
+        if (/^frame_\d{3}\.png$/.test(name)) {
           const p = join(framesDir, name);
           if (statSync(p).isFile()) unlinkSync(p);
         }
