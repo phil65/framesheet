@@ -405,7 +405,8 @@
   // Wait for real (compositor) frames. requestAnimationFrame and timers are faked by the
   // Playwright clock, but Web Animations still tick on the real document timeline.
   // If an event handler (animationend, onfinish) starts an animation during settle, a new
-  // one or a finished one again, re-seek at the same virtual time so it is pinned at its first frame deterministically.
+  // one or a finished one again, re-seek at the same virtual time so it is pinned at its
+  // first frame deterministically.
   async function settle(count = 2) {
     const MAX_ROUNDS = 4;
     for (let round = 0; round < MAX_ROUNDS; round++) {
