@@ -129,6 +129,7 @@ for finding in result.findings:
     print(finding.severity, finding.code, finding.element, finding.times)
 
 # Markup strings work too (anything starting with "<").
+# They (and stdin) can't show local files; pass a file to use the assets next to it.
 framesheet.inspect('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">...</svg>')
 
 # Videos: same call, plus range/sampling/marks options.

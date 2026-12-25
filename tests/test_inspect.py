@@ -179,6 +179,29 @@ def test_deterministic_js_driven_output(tmp_path):
     assert [f.changed_ratio for f in runs[0].frames] == [f.changed_ratio for f in runs[1].frames]
 
 
+def test_local_files_belong_to_input_files_only(tmp_path):
+    # A file shows the images and frames next to it, markup given as text shows no local files.
+    red = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80">'
+        '<rect width="80" height="80" fill="red"/></svg>'
+    )
+    (tmp_path / "red.svg").write_text(red, encoding="utf-8")
+    (tmp_path / "red.html").write_text("<body style='background: red'>", encoding="utf-8")
+    page = "<!DOCTYPE html><img src='{0}red.svg'><iframe src='{0}red.html'></iframe>"
+    path = tmp_path / "page.html"
+    path.write_text(page.format(""), encoding="utf-8")
+
+    def red_pixels(source, out: str) -> int:
+        result = framesheet.inspect(
+            source, frames=2, heat_frames=0, size=(500, 200), out=tmp_path / out
+        )
+        with Image.open(result.images.full) as image:
+            return sum(n for n, c in image.getcolors(500 * 200) or [] if c == (255, 0, 0))
+
+    assert red_pixels(path, "file") > 80 * 80 * 2  # the image and the frame
+    assert red_pixels(page.format(f"{tmp_path.as_uri()}/"), "text") == 0
+
+
 def test_snippet_and_size(tmp_path):
     svg = (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50"><title>x</title>'

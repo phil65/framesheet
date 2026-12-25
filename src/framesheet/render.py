@@ -112,7 +112,10 @@ class Session:
     ) -> None:
         self.source = source
         self.clock = clock
-        self.routes = routes or {}
+        self.routes = dict(routes or {})
+        if source.body is not None:
+            mime = "image/svg+xml" if source.kind == "svg" else "text/html"
+            self.routes[source.url] = (source.body.encode(), f"{mime}; charset=utf-8")
         self.channel = channel
         self.size = size
         self.scale = scale
