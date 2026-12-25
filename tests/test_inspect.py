@@ -413,3 +413,37 @@ def test_animation_controlled_by_the_page(tmp_path, script, expected):
     boxes = next(e for e in result.elements if e.element == "div#x").boxes
     xs = [round(box[0]) for box in boxes if box]
     assert xs[:-1] == pytest.approx(expected, abs=2)  # every 0.2 s; the last tile is not
+
+
+def _red_x(path) -> int | None:
+    """Left edge of the red shape in a frame, or None."""
+    image = Image.open(path).convert("RGB")
+    box = image.getchannel("G").point(lambda v: 255 if v < 128 else 0).getbbox()
+    return box[0] if box else None
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        "setTimeout(insert,400)",
+        # in an event handler, i.e. while framesheet waits for the frame
+        "h.animate([{opacity:0},{opacity:1}],400).onfinish=insert",
+    ],
+)
+def test_smil_in_inserted_svg_starts_at_its_insertion(tmp_path, script):
+    # The timeline of an <svg> starts when it is inserted, not at t=0.
+    html = (
+        "<!doctype html><style>body{margin:0}svg{display:block}</style><div id='h'></div><script>"
+        'function insert(){h.innerHTML=\'<svg width="400" height="40">'
+        '<rect width="40" height="40" fill="red"><animate attributeName="x" from="0" to="300" '
+        'dur="1s" fill="freeze"/></rect></svg>\'}'
+        f"{script}</script>"
+    )
+    page = tmp_path / "inserted.html"
+    page.write_text(html, encoding="utf-8")
+    result = framesheet.inspect(
+        page, duration=1.6, frames=9, heat_frames=0, keep_frames=True, out=tmp_path / "out"
+    )
+    xs = [_red_x(frame.path) for frame in result.frames]
+    assert xs[:2] == [None, None]
+    assert xs[2:-1] == pytest.approx([0, 60, 120, 180, 240, 300], abs=2)

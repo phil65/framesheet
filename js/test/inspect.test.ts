@@ -230,3 +230,23 @@ describe("inspect() on the Python fixtures", () => {
     await expect(inspect(fixture("missing.svg"), { browser: browser() })).rejects.toThrow(/Input not found/);
   });
 });
+
+describe("inspect() on content that a script adds", () => {
+  it("SMIL in an inserted SVG starts at its insertion", async () => {
+    const svg =
+      '<svg width="400" height="40"><rect width="40" height="40" fill="red">' +
+      '<animate attributeName="x" from="0" to="300" dur="1s" fill="freeze"/></rect></svg>';
+    const r = await inspect(
+      "<!doctype html><style>body{margin:0}svg{display:block}</style><div id='h'></div>" +
+        `<script>setTimeout(()=>{h.innerHTML='${svg}'},400)</script>`,
+      { browser: browser(), duration: 1.6, frames: 9, heatFrames: 0, keepFrames: true },
+    );
+    const xs = r.images.frames!.map((png) => {
+      const { data, width } = decode(png);
+      for (let x = 0; x < width; x++) if (data[(20 * width + x) * 4 + 1] < 128) return x;
+      return null;
+    });
+    expect(xs.slice(0, 2)).toEqual([null, null]);
+    [0, 60, 120, 180, 240, 300].forEach((x, i) => expect(Math.abs(xs[i + 2]! - x)).toBeLessThanOrEqual(2));
+  });
+});

@@ -18,6 +18,7 @@
   const animState = new WeakMap();
   const settleAnims = new WeakSet();
   const pausedSvgs = new Set();
+  const svgBirths = new WeakMap();
   const labels = new WeakMap();
   let lastSeekT = null;
   let fontsDone = !(document.fonts && document.fonts.ready);
@@ -190,9 +191,12 @@
     lastSeekT = t;
     for (const svg of outerSvgRoots()) {
       if (svg.pauseAnimations) {
+        // The timeline of an <svg> starts when it is inserted, so one that a script adds
+        // later begins at the virtual time it was first seen (like animations below).
+        if (!svgBirths.has(svg)) svgBirths.set(svg, t);
         if (!svg.animationsPaused()) pausedSvgs.add(svg);
         svg.pauseAnimations();
-        svg.setCurrentTime(t);
+        svg.setCurrentTime(t - svgBirths.get(svg));
       }
     }
     for (const a of document.getAnimations()) {
@@ -415,8 +419,8 @@
   // Wait for real (compositor) frames. requestAnimationFrame and timers are faked by the
   // Playwright clock, but Web Animations still tick on the real document timeline.
   // If an event handler (animationend, onfinish) starts an animation during settle, a new
-  // one or a finished one again, re-seek at the same virtual time so it is pinned at its
-  // first frame deterministically.
+  // one, a finished one again or an <svg> it inserts, re-seek at the same virtual time so it
+  // is pinned at its first frame deterministically.
   async function settle(count = 2) {
     const MAX_ROUNDS = 4;
     for (let round = 0; round < MAX_ROUNDS; round++) {
@@ -430,7 +434,7 @@
       const hasNew = document.getAnimations().some(
         (a) => !settleAnims.has(a) && a.timeline === document.timeline
           && a.playState === "running" && a.playbackRate !== 0,
-      );
+      ) || outerSvgRoots().some((svg) => svg.pauseAnimations && !svg.animationsPaused());
       if (!hasNew) break;
       await seekSettled(lastSeekT);
     }
