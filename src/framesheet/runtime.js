@@ -172,6 +172,20 @@
     return out;
   }
 
+  // End of the last iteration plus delays, in ms of the animation's own time.
+  function animationEnd(a) {
+    const timing = a.effect && a.effect.getComputedTiming ? a.effect.getComputedTiming() : null;
+    return timing && typeof timing.endTime === "number" ? timing.endTime : Infinity;
+  }
+
+  // Where a run begins: 0, or the end if it plays backwards.
+  function startTime(a) {
+    if (!(a.playbackRate < 0)) return 0;
+    const end = animationEnd(a);
+    if (Number.isFinite(end)) return end;
+    return typeof a.currentTime === "number" ? a.currentTime : 0;
+  }
+
   function seek(t) {
     lastSeekT = t;
     for (const svg of outerSvgRoots()) {
@@ -188,44 +202,46 @@
       let st = animState.get(a);
       if (!st) {
         const origPlayState = a.playState;
-        const rate = a.playbackRate;
-        const ignored = origPlayState === "paused" || origPlayState === "idle" || rate === 0;
-        st = { ignored, birth: t, origPlayState, origTime: a.currentTime, finished: false };
+        const ignored = origPlayState === "paused" || origPlayState === "idle" || a.playbackRate === 0;
+        st = { ignored, origPlayState, birth: t, base: 0, rate: a.playbackRate, finished: false };
         animState.set(a, st);
-        if (ignored) continue;
-      } else if (st.ignored) {
-        if (a.playState !== "running" || a.playbackRate === 0) continue;
-        st.ignored = false;
-        st.birth = t;
-        st.origPlayState = "running";
-        st.origTime = a.currentTime;
+        if (!ignored) st.base = startTime(a);
       }
-      if (st.finished) continue;
       const rate = a.playbackRate;
-      const timing = a.effect && a.effect.getComputedTiming ? a.effect.getComputedTiming() : null;
-      const endTime = timing && typeof timing.endTime === "number" ? timing.endTime : Infinity;
-      const dt = Math.max(0, t - st.birth) * 1000;
-      if (rate > 0) {
-        const local = dt * rate;
-        if (Number.isFinite(endTime) && local >= endTime) {
-          st.finished = true;
-          try { a.finish(); } catch (e) { a.pause(); a.currentTime = endTime; }
-        } else {
-          a.pause();
-          a.currentTime = local;
+      if (st.ignored) {
+        if (a.playState !== "running" || rate === 0) {
+          st.base = typeof a.currentTime === "number" ? a.currentTime : 0;
+          continue;
         }
-      } else if (rate < 0) {
-        const base = Number.isFinite(endTime)
-          ? endTime
-          : (typeof st.origTime === "number" ? st.origTime : 0);
-        const local = base + dt * rate;
-        if (local <= 0) {
-          st.finished = true;
-          try { a.finish(); } catch (e) { a.pause(); a.currentTime = 0; }
-        } else {
-          a.pause();
-          a.currentTime = local;
-        }
+        // The page started it: it goes on from where it stood.
+        st.ignored = false;
+        st.origPlayState = "running";
+        st.birth = t;
+        st.rate = rate;
+      } else if (st.finished) {
+        // seek() leaves animations paused or finished, so a running one was started again
+        // by the page (play() or reverse(), often in onfinish): a new run begins here.
+        if (a.playState !== "running" || rate === 0) continue;
+        st.finished = false;
+        st.birth = t;
+        st.base = startTime(a);
+        st.rate = rate;
+      }
+      const endTime = animationEnd(a);
+      let local = st.base + Math.max(0, t - st.birth) * 1000 * st.rate;
+      if (rate !== st.rate) {
+        // Turned around or changed speed on the way: go on from the current position.
+        local = Math.min(Math.max(local, 0), endTime);
+        st.birth = t;
+        st.base = local;
+        st.rate = rate;
+      }
+      if ((rate > 0 && local >= endTime) || (rate < 0 && local <= 0)) {
+        st.finished = true;
+        try { a.finish(); } catch (e) { a.pause(); a.currentTime = rate > 0 ? endTime : 0; }
+      } else {
+        a.pause();
+        a.currentTime = local;
       }
     }
     // Force style + layout so geometry queries and the next paint see the new state.
@@ -388,8 +404,8 @@
 
   // Wait for real (compositor) frames. requestAnimationFrame and timers are faked by the
   // Playwright clock, but Web Animations still tick on the real document timeline.
-  // If an event handler (animationend, onfinish) starts a new animation during settle,
-  // re-seek at the same virtual time so it is pinned at its first frame deterministically.
+  // If an event handler (animationend, onfinish) starts an animation during settle, a new
+  // one or a finished one again, re-seek at the same virtual time so it is pinned at its first frame deterministically.
   async function settle(count = 2) {
     const MAX_ROUNDS = 4;
     for (let round = 0; round < MAX_ROUNDS; round++) {
@@ -401,7 +417,7 @@
       }
       if (lastSeekT === null) break;
       const hasNew = document.getAnimations().some(
-        (a) => !settleAnims.has(a) && a.timeline === document.timeline && !animState.has(a)
+        (a) => !settleAnims.has(a) && a.timeline === document.timeline
           && a.playState === "running" && a.playbackRate !== 0,
       );
       if (!hasNew) break;
@@ -410,8 +426,11 @@
     return true;
   }
 
+  // Lazy images that Chromium does not load: outside the viewport, or not rendered at all
+  // (display: none, closed <details>).
   function isOffscreenLazy(img) {
     if (img.loading !== "lazy") return false;
+    if (img.checkVisibility && !img.checkVisibility()) return true;
     const r = img.getBoundingClientRect();
     return r.bottom < 0 || r.right < 0 || r.top > window.innerHeight || r.left > window.innerWidth;
   }
@@ -458,8 +477,7 @@
           try { a.finish(); } catch (e) { /* infinite */ }
         }
       } else if (st.origPlayState === "running" && a.playState === "paused") {
-        const timing = a.effect && a.effect.getComputedTiming ? a.effect.getComputedTiming() : null;
-        const endTime = timing && typeof timing.endTime === "number" ? timing.endTime : Infinity;
+        const endTime = animationEnd(a);
         const cur = typeof a.currentTime === "number" ? a.currentTime : 0;
         if ((a.playbackRate > 0 && Number.isFinite(endTime) && cur >= endTime)
             || (a.playbackRate < 0 && cur <= 0)) {

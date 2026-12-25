@@ -366,3 +366,50 @@ def test_chained_animationend_is_deterministic(tmp_path):
     two = next(e for e in a.elements if e.element == "div#two")
     xs = [round(box[0]) for box in two.boxes if box]
     assert xs == sorted(xs)  # monotonic, never jumps backward on frame 4
+
+
+@pytest.mark.parametrize("hidden", ['<div style="display:none">', "<details><summary>x</summary>"])
+def test_lazy_image_that_is_not_rendered_does_not_time_out(tmp_path, hidden):
+    # A lazy image in a closed tab, dialog or <details> never loads and has no box.
+    html = (
+        "<!doctype html>"
+        "<style>@keyframes a{to{transform:translateX(200px)}}"
+        "#b{width:40px;height:40px;background:red;animation:a 1s linear infinite}</style>"
+        f'<div id="b"></div>{hidden}<img loading="lazy" width="50" height="50" '
+        "src=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>\">"
+    )
+    page = tmp_path / "hidden.html"
+    page.write_text(html, encoding="utf-8")
+    result = framesheet.inspect(page, frames=2, heat_frames=0, timeout=5.0, out=tmp_path / "out")
+    assert result.duration.seconds == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize(
+    ("script", "expected"),
+    [
+        # started again after its end (each new run begins at the first sample that sees it)
+        ("a.onfinish=()=>a.play()", [8, 168, 328, 8, 168, 328, 8, 168]),
+        ("a.onfinish=()=>a.reverse()", [8, 168, 328, 408, 248, 88, 8, 168]),
+        ("setTimeout(()=>a.play(),1000)", [8, 168, 328, 408, 408, 8, 168, 328]),
+        # changed on the way: goes on from the current position
+        ("setTimeout(()=>a.reverse(),300)", [8, 168, 328, 168, 8, 8, 8, 8]),
+        ("setTimeout(()=>{a.playbackRate=.5},100)", [8, 168, 248, 328, 408, 408, 408, 408]),
+        (
+            "a.pause();a.currentTime=250;setTimeout(()=>a.play(),300)",
+            [208, 208, 208, 368, 408, 408, 408, 408],
+        ),
+    ],
+)
+def test_animation_controlled_by_the_page(tmp_path, script, expected):
+    html = (
+        "<!doctype html><style>div{width:40px;height:40px;background:red}</style>"
+        '<div id="x"></div><script>'
+        "const a=x.animate([{transform:'none'},{transform:'translateX(400px)'}],"
+        f"{{duration:500,fill:'both'}});{script}</script>"
+    )
+    page = tmp_path / "control.html"
+    page.write_text(html, encoding="utf-8")
+    result = framesheet.inspect(page, duration=1.6, frames=9, heat_frames=0, out=tmp_path / "out")
+    boxes = next(e for e in result.elements if e.element == "div#x").boxes
+    xs = [round(box[0]) for box in boxes if box]
+    assert xs[:-1] == pytest.approx(expected, abs=2)  # every 0.2 s; the last tile is not
