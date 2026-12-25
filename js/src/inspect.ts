@@ -351,8 +351,18 @@ async function serve(context: BrowserContext, src: Source, blockNetwork: boolean
     await context.route(src.url, (route) => route.fulfill({ status: 200, contentType: `${type}; charset=utf-8`, body }));
   }
   if (blockNetwork) {
+    const bare = (u: string): string => {
+      try {
+        const parsed = new URL(u);
+        parsed.hash = "";
+        return parsed.href;
+      } catch {
+        return u;
+      }
+    };
+    const allowed = bare(src.url);
     await context.route(
-      (url) => url.href !== src.url && !url.href.startsWith(`${VIRTUAL_ORIGIN}/input.`),
+      (url) => bare(url.href) !== allowed && !url.href.startsWith(`${VIRTUAL_ORIGIN}/input.`),
       (route) => route.abort("blockedbyclient"),
     );
     // route() only sees HTTP(S); WebSockets need their own handler (Playwright >= 1.48).

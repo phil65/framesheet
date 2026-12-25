@@ -238,6 +238,49 @@ describe("inspect() on the Python fixtures", () => {
     await expect(inspect(fixture("finite.svg"), { browser: browser(), frames: 1 })).rejects.toThrow(/frames/);
     await expect(inspect(fixture("missing.svg"), { browser: browser() })).rejects.toThrow(/Input not found/);
   });
+
+  it("blockNetwork allows unnormalised forms of the input URL (#14)", async () => {
+    const server = createServer((req, res) => {
+      res.setHeader("content-type", "text/html");
+      res.end("<p>hello</p>");
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const { port } = server.address() as AddressInfo;
+    try {
+      for (const url of [
+        `http://127.0.0.1:${port}`,
+        `http://127.0.0.1:${port}/#top`,
+        `http://127.0.0.1:${port}/a b`,
+      ]) {
+        const r = await inspect(url, { browser: browser(), blockNetwork: true, frames: 2, heatFrames: 0 });
+        expect(r.report.kind).toBe("html");
+      }
+    } finally {
+      server.close();
+    }
+  });
+
+  it("resolves percent-encoded file:// URLs (#21)", async () => {
+    const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { pathToFileURL } = await import("node:url");
+    const dir = mkdtempSync(join(tmpdir(), "fs-fileurl-"));
+    try {
+      const sub = join(dir, "my dir");
+      mkdirSync(sub, { recursive: true });
+      const file = join(sub, "a.svg");
+      writeFileSync(
+        file,
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><title>x</title><rect width="10" height="10"/></svg>',
+      );
+      const r = await inspect(pathToFileURL(file).href, { browser: browser(), frames: 2, heatFrames: 0 });
+      expect(r.report.kind).toBe("svg");
+      expect(r.report.viewport).toEqual([20, 20]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("inspect() on content that a script adds", () => {

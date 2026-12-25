@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { autoTile, defaultColumns, sheetLayout } from "../src/compose.js";
 import type { AnimationTiming } from "../src/models.js";
 import { fixed, g, pct, pyRound } from "../src/pyfmt.js";
-import { looksLikeSvg, parseSize } from "../src/sources.js";
+import { looksLikeSvg, parseSize, svgSize } from "../src/sources.js";
 import { detectDuration, FALLBACK_SECONDS, sampleTimes } from "../src/timing.js";
 
 function anim(
@@ -103,6 +103,38 @@ describe("sources and layout", () => {
     expect(looksLikeSvg("\ufeff<svg/>")).toBe(true);
     expect(looksLikeSvg(`${header}<html></html>`)).toBe(false);
     expect(looksLikeSvg("<!-- unclosed <svg/>")).toBe(false);
+    // Regression (#7): CSS absolute length units convert to CSS px.
+    const doc = (attrs: [string, string, string][]) => ({
+      error: null,
+      rootTag: "svg",
+      rootNs: "http://www.w3.org/2000/svg",
+      elements: [{ tag: "svg", attrs, text: null }],
+    });
+    expect(
+      svgSize(
+        doc([
+          ["width", "width", "210mm"],
+          ["height", "height", "297mm"],
+          ["viewBox", "viewBox", "0 0 210 297"],
+        ]),
+      ),
+    ).toEqual([794, 1123]);
+    expect(
+      svgSize(
+        doc([
+          ["width", "width", "2in"],
+          ["height", "height", "6pc"],
+        ]),
+      ),
+    ).toEqual([192, 96]);
+    expect(
+      svgSize(
+        doc([
+          ["width", "width", "72pt"],
+          ["height", "height", "40Q"],
+        ]),
+      ),
+    ).toEqual([96, 38]);
   });
   it("lays out a sheet like compose.py", () => {
     // Same numbers as tests/test_inspect.py::test_sheet_geometry (fly_out.svg, 400x200).

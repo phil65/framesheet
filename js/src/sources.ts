@@ -2,7 +2,7 @@
 
 import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { extname, resolve as resolvePath } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ParsedDocument } from "./checks.js";
 import { sniff, VIDEO_EXTENSIONS } from "./media.js";
 import type { SourceKind } from "./models.js";
@@ -10,7 +10,17 @@ import { pyRound } from "./pyfmt.js";
 
 export const DEFAULT_HTML_SIZE: [number, number] = [1280, 720];
 export const DEFAULT_SVG_SIZE: [number, number] = [960, 540];
-const LENGTH = /^\s*([0-9]*\.?[0-9]+)\s*(px)?\s*$/;
+const UNIT_PX: Record<string, number> = {
+  "": 1,
+  px: 1,
+  in: 96,
+  cm: 96 / 2.54,
+  mm: 96 / 25.4,
+  q: 96 / 101.6,
+  pt: 96 / 72,
+  pc: 16,
+};
+const LENGTH = /^\s*([0-9]*\.?[0-9]+)\s*(px|in|cm|mm|q|pt|pc)?\s*$/i;
 /** Markup strings are served from this virtual origin (page.route), never from disk. */
 export const VIRTUAL_ORIGIN = "http://framesheet.invalid";
 
@@ -112,7 +122,7 @@ export async function resolveSource(source: string): Promise<Source> {
     const kind: SourceKind = byName || (text !== null && looksLikeSvg(text)) ? "svg" : "html";
     return { label: source, kind, url: source, text };
   }
-  const path = resolvePath(source.startsWith("file://") ? new URL(source).pathname : source);
+  const path = resolvePath(source.startsWith("file://") ? fileURLToPath(source) : source);
   let isFile = false;
   try {
     isFile = statSync(path).isFile();
@@ -141,7 +151,7 @@ export async function resolveSource(source: string): Promise<Source> {
 function length(value: string | undefined): number | null {
   if (value == null) return null;
   const m = LENGTH.exec(value);
-  return m ? parseFloat(m[1]) : null;
+  return m ? parseFloat(m[1]) * UNIT_PX[(m[2] ?? "").toLowerCase()] : null;
 }
 
 /** Intrinsic size of a parsed SVG: absolute width/height attributes, else the viewBox. */

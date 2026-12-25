@@ -19,7 +19,17 @@ if TYPE_CHECKING:
 
 DEFAULT_HTML_SIZE = (1280, 720)
 DEFAULT_SVG_SIZE = (960, 540)
-_LENGTH = re.compile(r"^\s*([0-9]*\.?[0-9]+)\s*(px)?\s*$")
+_UNIT_PX: dict[str, float] = {
+    "": 1.0,
+    "px": 1.0,
+    "in": 96.0,
+    "cm": 96.0 / 2.54,
+    "mm": 96.0 / 25.4,
+    "q": 96.0 / 101.6,
+    "pt": 96.0 / 72.0,
+    "pc": 16.0,
+}
+_LENGTH = re.compile(r"^\s*([0-9]*\.?[0-9]+)\s*(px|in|cm|mm|q|pt|pc)?\s*$", re.IGNORECASE)
 
 
 @dataclass
@@ -143,14 +153,16 @@ def snippet(text: str, workdir: Path, *, label: str = "<snippet>") -> Source:
     workdir.mkdir(parents=True, exist_ok=True)
     path = workdir / f"input.{kind}"
     path.write_text(text, encoding="utf-8")
-    return Source(label=label, kind=kind, url=path.as_uri(), text=text)
+    return Source(label=label, kind=kind, url=path.resolve().as_uri(), text=text)
 
 
 def _length(value: str | None) -> float | None:
     if value is None:
         return None
     match = _LENGTH.match(value)
-    return float(match.group(1)) if match else None
+    if not match:
+        return None
+    return float(match.group(1)) * _UNIT_PX[(match.group(2) or "").lower()]
 
 
 def _number(value: str) -> float:

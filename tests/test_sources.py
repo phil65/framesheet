@@ -23,6 +23,11 @@ if TYPE_CHECKING:
         ('<svg viewBox="0 0 300 150"/>', (300, 150)),
         ('<svg width="600" viewBox="0 0 300 150"/>', (600, 300)),
         ('<svg height="50px" viewBox="0,0,300,150"/>', (100, 50)),
+        ('<svg width="210mm" height="297mm" viewBox="0 0 210 297"/>', (794, 1123)),
+        ('<svg width="10cm" height="5cm"/>', (378, 189)),
+        ('<svg width="2in" height="1in"/>', (192, 96)),
+        ('<svg width="72pt" height="6pc"/>', (96, 96)),
+        ('<svg width="40Q" height="40q"/>', (38, 38)),
         ('<svg width="100%" viewBox="0 0 300 150"/>', (300, 150)),
         ("<svg/>", None),
         ("not xml", None),
@@ -55,6 +60,18 @@ def test_default_size(tmp_path):
     assert html.kind == "html"
     assert "<html>" in (html.text or "")
     assert sources.default_size(html) == sources.DEFAULT_HTML_SIZE
+
+
+def test_snippet_accepts_relative_workdir(tmp_path, monkeypatch):
+    # Regression (#11): Path.as_uri() failed on relative workdir paths.
+    from pathlib import Path
+
+    monkeypatch.chdir(tmp_path)
+    src = sources.snippet(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"/>', Path("out")
+    )
+    assert src.url.startswith("file://")
+    assert (tmp_path / "out" / "input.svg").is_file()
 
 
 def test_parse_size():
