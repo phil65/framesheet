@@ -117,6 +117,8 @@ def inspect_cmd(
     Writes full.png, sheet.png, heatmap.png and report.json per input and prints a
     summary. Exits 1 if any error-level finding was reported.
     """
+    from playwright.sync_api import Error as PlaywrightError
+
     from framesheet.core import inspect
     from framesheet.sources import parse_size
 
@@ -126,6 +128,7 @@ def inspect_cmd(
         raise typer.BadParameter(str(exc), param_hint="--size") from None
     tile_times = _parse_times(times)
     results = []
+    failed = False
     for source, out_dir in zip(sources, _out_dirs(out, sources), strict=True):
         try:
             result = inspect(
@@ -152,17 +155,21 @@ def inspect_cmd(
         except BrowserNotInstalledError as exc:
             typer.echo(f"error: {exc}", err=True)
             raise typer.Exit(2) from None
-        except (FileNotFoundError, ValueError) as exc:
-            typer.echo(f"error: {exc}", err=True)
-            raise typer.Exit(2) from None
+        except (FileNotFoundError, ValueError, PlaywrightError) as exc:
+            first_line = str(exc).splitlines()[0] if str(exc) else type(exc).__name__
+            typer.echo(f"error: {first_line}", err=True)
+            failed = True
+            continue
         results.append(result)
         if not as_json:
             typer.echo(result.summary())
             if len(sources) > 1:
                 typer.echo("")
-    if as_json:
+    if as_json and results:
         payload = [r.model_dump(mode="json") for r in results]
-        sys.stdout.write(json.dumps(payload[0] if len(payload) == 1 else payload, indent=2) + "\n")
+        sys.stdout.write(json.dumps(payload[0] if len(sources) == 1 else payload, indent=2) + "\n")
+    if failed:
+        raise typer.Exit(2)
     if any(r.errors for r in results):
         raise typer.Exit(1)
 

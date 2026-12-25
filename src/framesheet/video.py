@@ -506,8 +506,13 @@ def inspect_video(
         report=out_dir / "report.json",
     )
     if keep_frames:
+        frames_dir = out_dir / "frames"
+        if frames_dir.is_dir():
+            for old in frames_dir.glob("frame_*.png"):
+                if old.is_file():
+                    old.unlink()
         for m, image in zip(metrics, tile_images):
-            m.path = compose.save_png(image, out_dir / "frames" / f"frame_{m.index:03d}.png")
+            m.path = compose.save_png(image, frames_dir / f"frame_{m.index:03d}.png")
     result = InspectionResult(
         source=src.label,
         kind="video",

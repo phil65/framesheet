@@ -236,6 +236,8 @@ describe("inspect() on the Python fixtures", () => {
 
   it("validates options", async () => {
     await expect(inspect(fixture("finite.svg"), { browser: browser(), frames: 1 })).rejects.toThrow(/frames/);
+    await expect(inspect(fixture("finite.svg"), { browser: browser(), scale: 0 })).rejects.toThrow(/scale/);
+    await expect(inspect(fixture("finite.svg"), { browser: browser(), scale: -1 })).rejects.toThrow(/scale/);
     await expect(inspect(fixture("missing.svg"), { browser: browser() })).rejects.toThrow(/Input not found/);
   });
 
@@ -279,6 +281,27 @@ describe("inspect() on the Python fixtures", () => {
       expect(r.report.viewport).toEqual([20, 20]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("removes stale frame_*.png files on keepFrames re-run (#24)", async () => {
+    const { mkdtempSync, readdirSync, rmSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const out = mkdtempSync(join(tmpdir(), "fs-keep-"));
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><title>x</title><path d="M9 9h7v7z"/></svg>';
+    try {
+      await inspect(svg, { browser: browser(), frames: 6, heatFrames: 0, keepFrames: true, out });
+      writeFileSync(join(out, "frames", "notes.txt"), "keep me");
+      await inspect(svg, { browser: browser(), frames: 3, heatFrames: 0, keepFrames: true, out });
+      expect(readdirSync(join(out, "frames")).sort()).toEqual([
+        "frame_000.png",
+        "frame_001.png",
+        "frame_002.png",
+        "notes.txt",
+      ]);
+    } finally {
+      rmSync(out, { recursive: true, force: true });
     }
   });
 });

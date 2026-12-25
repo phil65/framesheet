@@ -4,7 +4,7 @@
  * `inspectPage()` inspects a page (or one component) you already have open.
  */
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve as resolvePath } from "node:path";
 import type { Browser, BrowserContext, ElementHandle, LaunchOptions, Locator, Page } from "playwright-core";
 import { Geometry, runChecks, tracks } from "./analysis.js";
@@ -282,6 +282,7 @@ export async function inspect(source: string, options: InspectOptions = {}): Pro
   const videoOnly = (["every", "times", "start", "end", "marks"] as const).filter((k) => options[k] !== undefined);
   if (src.kind !== "video" && videoOnly.length) throw new RangeError(`${videoOnly.join(", ")}: only for video inputs`);
   if (options.staticStretch !== undefined && !(options.staticStretch > 0)) throw new RangeError("staticStretch must be positive");
+  if (options.scale !== undefined && !(options.scale > 0)) throw new RangeError("scale must be positive");
   const marks = src.kind === "video" && options.marks !== undefined ? loadMarks(options.marks) : null;
   const browser = options.browser ?? (await launch(options.launchOptions));
   const ownsBrowser = !options.browser;
@@ -658,8 +659,15 @@ async function pipeline(p: PipelineInput): Promise<Inspection> {
     writeFileSync(paths.sheet, images.sheet);
     writeFileSync(paths.heatmap, images.heatmap);
     if (images.frames) {
-      mkdirSync(join(out, "frames"), { recursive: true });
-      images.frames.forEach((png, i) => writeFileSync(join(out, "frames", `frame_${String(i).padStart(3, "0")}.png`), png));
+      const framesDir = join(out, "frames");
+      mkdirSync(framesDir, { recursive: true });
+      for (const name of readdirSync(framesDir)) {
+        if (/^frame_.*\.png$/.test(name)) {
+          const p = join(framesDir, name);
+          if (statSync(p).isFile()) unlinkSync(p);
+        }
+      }
+      images.frames.forEach((png, i) => writeFileSync(join(framesDir, `frame_${String(i).padStart(3, "0")}.png`), png));
     }
     writeFileSync(paths.report, `${JSON.stringify(report, null, 2)}\n`);
   }

@@ -160,3 +160,63 @@ def test_missing_browser_exits_2(monkeypatch, tmp_path):
     result = CliRunner().invoke(app, ["inspect", str(FIXTURES / "finite.svg")])
     assert result.exit_code == 2
     assert "framesheet install-browser" in result.output
+
+
+def test_invalid_scale_and_playwright_error_exit_2(monkeypatch, tmp_path):
+    # Regression (#16): --scale <= 0 and Playwright errors must exit 2 without a traceback.
+    from playwright.sync_api import Error as PlaywrightError
+
+    for bad_scale in ("0", "-1"):
+        result = runner.invoke(
+            app,
+            ["inspect", str(FIXTURES / "finite.svg"), "--scale", bad_scale, "--out", str(tmp_path)],
+        )
+        assert result.exit_code == 2
+        assert "scale must be positive" in _plain(result.output)
+        assert "Traceback" not in result.output
+
+    import framesheet.core
+
+    def fail_net(*args, **kwargs):
+        msg = "Page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:9/\nCall log:\n  - nav"
+        raise PlaywrightError(msg)
+
+    monkeypatch.setattr(framesheet.core, "inspect", fail_net)
+    result = CliRunner().invoke(app, ["inspect", "http://127.0.0.1:9/"])
+    assert result.exit_code == 2
+    assert "ERR_CONNECTION_REFUSED" in result.output
+    assert "Call log:" not in result.output
+    assert "Traceback" not in result.output
+
+
+def test_missing_input_continues_and_keeps_json_list_for_others(tmp_path):
+    # Regression (#20): one missing input must not abort remaining inputs or drop --json output.
+    for name in ("a", "c"):
+        (tmp_path / f"{name}.svg").write_text(
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9">'
+            '<title>x</title><path d="M1 1h7v7z"/></svg>'
+        )
+    out = tmp_path / "all"
+    result = runner.invoke(
+        app,
+        [
+            "inspect",
+            str(tmp_path / "a.svg"),
+            str(tmp_path / "missing.svg"),
+            str(tmp_path / "c.svg"),
+            "--json",
+            "-n",
+            "2",
+            "--heat-frames",
+            "0",
+            "--out",
+            str(out),
+        ],
+    )
+    assert result.exit_code == 2
+    assert (out / "a" / "report.json").is_file()
+    assert (out / "c" / "report.json").is_file()
+    reports = json.loads(result.stdout)
+    assert isinstance(reports, list)
+    assert len(reports) == 2
+    assert "Input not found" in result.stderr

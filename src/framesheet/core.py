@@ -1,6 +1,5 @@
 """The :func:`inspect` pipeline: load, detect duration, sample, check, compose."""
 
-import itertools
 import math
 from pathlib import Path
 import tempfile
@@ -116,6 +115,9 @@ def inspect(
     if heat_frames < 0:
         msg = "heat_frames must be >= 0"
         raise ValueError(msg)
+    if scale is not None and scale <= 0:
+        msg = "scale must be positive"
+        raise ValueError(msg)
     out_dir = Path(out) if out else Path(tempfile.mkdtemp(prefix="framesheet-"))
     out_dir.mkdir(parents=True, exist_ok=True)
     src = _resolve(source, out_dir)
@@ -153,7 +155,7 @@ def inspect(
         raise ValueError(msg)
     at = 0.0 if at is None else at
     viewport = size or sources.default_size(src)
-    dsf = scale or (1.0 if size else _auto_scale(viewport))
+    dsf = scale if scale is not None else (1.0 if size else _auto_scale(viewport))
 
     with Session(
         src, size=viewport, scale=dsf, color_scheme=color_scheme, timeout=timeout, channel=channel
@@ -169,7 +171,7 @@ def inspect(
         viewbox = s.js("() => window.__framesheet.viewBox()")
         is_svg_doc = bool(s.js("() => window.__framesheet.isSvgDoc"))
         snaps: dict[float, Snapshot] = {}
-        heat: dict[float, Image.Image] = {}
+        motion = compose.MotionAccumulator()
         probe_images: dict[float, Image.Image] = {}
         probe_times = (
             {probe.start, probe.step, probe.end}
@@ -185,7 +187,7 @@ def inspect(
             else:
                 image = s.screenshot(t)
             if t <= times[-1]:
-                heat[t] = image
+                motion.add(image)
             if t in probe_times:
                 probe_images[t] = image
         # After the samples: with the elements that scripts added on the way.
@@ -228,14 +230,13 @@ def inspect(
     ]
     findings.sort(key=lambda f: _SEVERITY_ORDER[f.severity])
 
-    heat_images = [heat[t] for t in sorted(heat) if t <= times[-1]]
     paths = _write_images(
         out_dir,
         src.label,
         info,
         times,
         sheet_snaps,
-        heat_images,
+        motion,
         snaps[at].image,
         tile,
         columns,
@@ -366,7 +367,7 @@ def _write_images(
     info: DurationInfo,
     times: list[float],
     snaps: list[Snapshot],
-    heat_images: list[Image.Image],
+    motion: compose.MotionAccumulator,
     full: Image.Image,
     tile: int | None,
     columns: int | None,
@@ -386,17 +387,15 @@ def _write_images(
         columns=columns,
         highlight=(0, len(images) - 1),
     )
-    union = None
-    for prev, cur in itertools.pairwise(heat_images):
-        _, box = compose.diff_stats(prev, cur)
-        if box:
-            union = box if union is None else _union(union, box)
-    heat = compose.heatmap(
-        heat_images,
+    assert motion.first is not None
+    assert motion.acc is not None
+    heat = compose.heatmap_from(
+        motion.first,
+        motion.acc,
         title=f"{title}: motion heatmap",
-        subtitle=f"pixels that change across {len(heat_images)} frames over 0-{info.seconds:g}s"
+        subtitle=f"pixels that change across {motion.count} frames over 0-{info.seconds:g}s"
         "; background = t=0, dimmed",
-        boxes=[union] if union else [],
+        boxes=[motion.box] if motion.box else [],
     )
     paths = Images(
         full=compose.save_png(full, out_dir / "full.png"),
@@ -405,13 +404,14 @@ def _write_images(
         report=out_dir / "report.json",
     )
     if keep_frames:
+        frames_dir = out_dir / "frames"
+        if frames_dir.is_dir():
+            for old in frames_dir.glob("frame_*.png"):
+                if old.is_file():
+                    old.unlink()
         for i, image in enumerate(images):
-            compose.save_png(image, out_dir / "frames" / f"frame_{i:03d}.png")
+            compose.save_png(image, frames_dir / f"frame_{i:03d}.png")
     return paths
-
-
-def _union(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
-    return min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])
 
 
 auto_scale = _auto_scale
