@@ -49,6 +49,7 @@ export class Driver {
     /** True if Playwright's fake clock is installed and paused (JS time is controlled). */
     readonly clockControlled: boolean,
     public clip: Clip | null = null,
+    readonly timeoutMs: number = 30_000,
   ) {}
 
   /** Evaluate an expression string in the inspected frame. */
@@ -68,9 +69,11 @@ export class Driver {
     else await this.frame.evaluate(() => (window as unknown as FS).__framesheet.scope(null));
   }
 
-  /** Wait for fonts/images, let one fake frame run, then seek to t=0. */
+  /** Wait for fonts/images (bounded by timeout), let one fake frame run, then seek to t=0. */
   async start(): Promise<void> {
-    await this.js("window.__framesheet.ready()");
+    await this.frame.waitForFunction("() => window.__framesheet.isReady()", undefined, {
+      timeout: this.timeoutMs,
+    });
     // JS clocks are therefore ~17 ms ahead of SMIL/CSS time (same as Python).
     if (this.clockControlled) await this.page.clock.runFor(FIRST_FRAME_MS);
     await this.seek(0);
