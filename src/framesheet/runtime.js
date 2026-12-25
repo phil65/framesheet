@@ -33,14 +33,16 @@
     return !scopeEl || (!!el && scopeEl.contains(el));
   }
 
-  let nth = null;
+  // Position among the elements with the same tag; ones added later count on from there, so
+  // that every label stays unique.
+  const nth = new WeakMap();
+  const tagCounts = new Map();
   function countTags() {
-    nth = new WeakMap();
-    const counts = new Map();
     for (const el of document.querySelectorAll("*")) {
+      if (nth.has(el)) continue;
       const tag = el.tagName.toLowerCase();
-      const n = (counts.get(tag) || 0) + 1;
-      counts.set(tag, n);
+      const n = (tagCounts.get(tag) || 0) + 1;
+      tagCounts.set(tag, n);
       nth.set(el, n);
     }
   }
@@ -59,7 +61,7 @@
     if (el.id) {
       text = `${tag}#${el.id}`;
     } else {
-      if (!nth) countTags();
+      if (!nth.has(el)) countTags();
       const idx = nth.get(el) || 1;
       const cls = el.classList && el.classList.length ? `.${el.classList[0]}` : "";
       text = `${tag}${cls}[${idx}]`;
@@ -328,19 +330,55 @@
 
   let elementList = null;
   let indexOf = null;
+  let descriptions = null; // of elementList, taken when the element was first seen
+  let slots = null; // place in the document -> index, at the last update
+
+  function parentIndex(el) {
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      const i = indexOf.get(p);
+      if (i != null) return i;
+    }
+    return -1;
+  }
+
+  // Append the elements that were added since the last call. One that took the place of a
+  // removed element (a page that renders its markup anew for every frame) keeps its index.
+  function updateElements() {
+    const previous = slots;
+    slots = new Map();
+    const counts = new Map();
+    const all = scopeEl ? [scopeEl, ...scopeEl.querySelectorAll("*")] : document.querySelectorAll("*");
+    for (const el of all) {
+      const tag = el.tagName.toLowerCase();
+      if (tag === "html" || tag === "body" || el === document.documentElement) continue;
+      if (nonRendered(el)) continue;
+      const parent = parentIndex(el);
+      const place = `${parent} ${tag} ${el.id}`;
+      const n = (counts.get(place) || 0) + 1;
+      counts.set(place, n);
+      const slot = `${place} ${n}`;
+      let i = indexOf.get(el);
+      if (i == null || elementList[i] !== el) {
+        i = previous.get(slot);
+        if (i == null || elementList[i].isConnected) {
+          if (elementList.length >= MAX_ELEMENTS) break;
+          i = elementList.length;
+          descriptions.push({ i, tag, label: label(el), svg: el instanceof SVGElement, parent });
+        }
+        elementList[i] = el;
+        indexOf.set(el, i);
+      }
+      slots.set(slot, i);
+    }
+  }
 
   function elements() {
     if (!elementList) {
       elementList = [];
-      const all = scopeEl ? [scopeEl, ...scopeEl.querySelectorAll("*")] : document.querySelectorAll("*");
-      for (const el of all) {
-        if (elementList.length >= MAX_ELEMENTS) break;
-        const tag = el.tagName.toLowerCase();
-        if (tag === "html" || tag === "body" || el === document.documentElement) continue;
-        if (nonRendered(el)) continue;
-        elementList.push(el);
-      }
-      indexOf = new Map(elementList.map((el, i) => [el, i]));
+      indexOf = new WeakMap();
+      descriptions = [];
+      slots = new Map();
+      updateElements();
     }
     return elementList;
   }
@@ -364,10 +402,13 @@
   }
 
   // One geometry snapshot: [index, clientRect, userRect, visible] for every rendered element.
+  // Also adds the elements that a script created since the last snapshot.
   function measure() {
     const cache = new WeakMap();
     const out = [];
-    for (const [i, el] of elements().entries()) {
+    elements();
+    updateElements();
+    for (const [i, el] of elementList.entries()) {
       if (!el.isConnected) continue;
       const r = el.getBoundingClientRect();
       if (!(r.width > 0 || r.height > 0)) continue;
@@ -379,17 +420,10 @@
     return out;
   }
 
+  // Every element seen so far; call it after the last measure().
   function describe() {
-    const els = elements();
-    return els.map((el, i) => {
-      const tag = el.tagName.toLowerCase();
-      let parent = -1;
-      for (let p = el.parentElement; p; p = p.parentElement) {
-        const j = indexOf.get(p);
-        if (j != null) { parent = j; break; }
-      }
-      return { i, tag, label: label(el), svg: el instanceof SVGElement, parent };
-    });
+    elements();
+    return descriptions;
   }
 
   // HTML text overflow: elements with their own text whose content is larger than the box.

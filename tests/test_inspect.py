@@ -447,3 +447,44 @@ def test_smil_in_inserted_svg_starts_at_its_insertion(tmp_path, script):
     xs = [_red_x(frame.path) for frame in result.frames]
     assert xs[:2] == [None, None]
     assert xs[2:-1] == pytest.approx([0, 60, 120, 180, 240, 300], abs=2)
+
+
+_TOAST = '<div id="toast" style="position:absolute;left:{x}px;width:90px;height:20px">Saved</div>'
+
+
+def test_elements_added_by_a_script_are_checked(tmp_path):
+    page = tmp_path / "toast.html"
+    page.write_text(
+        "<!doctype html><style>body{margin:0}</style><p>a</p><script>setTimeout(()=>"
+        f"document.body.insertAdjacentHTML('beforeend','{_TOAST.format(x=350)}<p>b</p>'),100)"
+        "</script>",
+        encoding="utf-8",
+    )
+    result = framesheet.inspect(
+        page, size=(400, 300), duration=1, frames=3, heat_frames=0, out=tmp_path / "out"
+    )
+    finding = next(f for f in result.findings if f.code == "outside-bounds")
+    assert finding.element == 'div#toast "Saved"'
+    assert finding.times == result.times[1:]
+    by_el = {e.element: e.boxes for e in result.elements}
+    toast = by_el['div#toast "Saved"']
+    assert [box and (box[0], box[2]) for box in toast] == [None, (350, 90), (350, 90)]
+    assert 'p[2] "b"' in by_el  # numbered after the ones that were there at load
+
+
+def test_elements_rendered_anew_for_every_frame_are_one_element(tmp_path):
+    page = tmp_path / "render.html"
+    toast = _TOAST.format(x="${350+n}")
+    page.write_text(
+        "<!doctype html><style>body{margin:0}</style><div id='h'></div><script>let n=0;"
+        f"const draw=()=>{{h.innerHTML=`<section>{toast}</section>`;n+=10}};"
+        "draw();setInterval(draw,300)</script>",
+        encoding="utf-8",
+    )
+    result = framesheet.inspect(
+        page, size=(400, 300), duration=1, frames=5, heat_frames=0, out=tmp_path / "out"
+    )
+    outside = [f for f in result.findings if f.code == "outside-bounds"]
+    assert [f.times for f in outside] == [result.times]
+    track = next(e for e in result.elements if e.element == 'div#toast "Saved"')
+    assert [box and box[0] for box in track.boxes] == [350, 350, 360, 370, 380]

@@ -249,4 +249,34 @@ describe("inspect() on content that a script adds", () => {
     expect(xs.slice(0, 2)).toEqual([null, null]);
     [0, 60, 120, 180, 240, 300].forEach((x, i) => expect(Math.abs(xs[i + 2]! - x)).toBeLessThanOrEqual(2));
   });
+
+  const toast = (x: string) =>
+    `<div id="toast" style="position:absolute;left:${x}px;width:90px;height:20px">Saved</div>`;
+
+  it("checks the added elements", async () => {
+    const r = await inspect(
+      "<!doctype html><style>body{margin:0}</style><p>a</p><script>setTimeout(()=>" +
+        `document.body.insertAdjacentHTML('beforeend','${toast("350")}<p>b</p>'),100)</script>`,
+      { browser: browser(), size: [400, 300], duration: 1, frames: 3, heatFrames: 0 },
+    );
+    const f = r.findings.find((x) => x.code === "outside-bounds")!;
+    expect(f.element).toBe('div#toast "Saved"');
+    expect(f.times).toEqual(r.report.times.slice(1));
+    const boxes = Object.fromEntries(r.report.elements.map((e) => [e.element, e.boxes]));
+    expect(boxes['div#toast "Saved"'].map((b) => b && [b[0], b[2]])).toEqual([null, [350, 90], [350, 90]]);
+    expect(Object.keys(boxes)).toContain('p[2] "b"');
+  });
+
+  it("treats an element that is rendered anew for every frame as one", async () => {
+    const r = await inspect(
+      "<!doctype html><style>body{margin:0}</style><div id='h'></div><script>let n=0;" +
+        `const draw=()=>{h.innerHTML=\`<section>${toast("${350+n}")}</section>\`;n+=10};` +
+        "draw();setInterval(draw,300)</script>",
+      { browser: browser(), size: [400, 300], duration: 1, frames: 5, heatFrames: 0 },
+    );
+    const outside = r.findings.filter((f) => f.code === "outside-bounds");
+    expect(outside.map((f) => f.times)).toEqual([r.report.times]);
+    const track = r.report.elements.find((e) => e.element === 'div#toast "Saved"')!;
+    expect(track.boxes.map((b) => b && b[0])).toEqual([350, 350, 360, 370, 380]);
+  });
 });

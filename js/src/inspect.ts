@@ -526,7 +526,6 @@ async function pipeline(p: PipelineInput): Promise<Inspection> {
   const info = detectDuration(animations, options.duration);
   const times = sampleTimes(info.seconds, frames);
   const eps = pyRound(epsilon(info.seconds), 4);
-  const description = await s.js<import("./analysis.js").Description[]>("window.__framesheet.describe()");
   const targets = await s.js<Record<string, string[]>>("window.__framesheet.animatedTargets()");
   const canvas = asRect(await s.js<number[]>("window.__framesheet.canvasRect()"));
   const viewbox = await s.js<number[] | null>("window.__framesheet.viewBox()");
@@ -553,6 +552,8 @@ async function pipeline(p: PipelineInput): Promise<Inspection> {
       if (t <= last) motion.add(frame);
     }
   }
+  // After the samples: with the elements that scripts added on the way.
+  const description = await s.js<import("./analysis.js").Description[]>("window.__framesheet.describe()");
   const consoleErrors = [...p.consoleErrors];
 
   const sheetSnaps = times.map((t) => snaps.get(t)!);

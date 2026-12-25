@@ -165,7 +165,6 @@ def inspect(
         info = timing.detect_duration(animations, duration)
         times = timing.sample_times(info.seconds, frames)
         eps = timing.epsilon(info.seconds)
-        description = s.js("() => window.__framesheet.describe()")
         targets = s.js("() => window.__framesheet.animatedTargets()")
         canvas = as_rect(s.js("() => window.__framesheet.canvasRect()"))
         viewbox = s.js("() => window.__framesheet.viewBox()")
@@ -180,6 +179,8 @@ def inspect(
                 heat[t] = snaps[t].image
             else:
                 heat[t] = s.screenshot(t)
+        # After the samples: with the elements that scripts added on the way.
+        description = s.js("() => window.__framesheet.describe()")
         console_errors = list(s.console_errors)
 
     sheet_snaps = [snaps[t] for t in times]
