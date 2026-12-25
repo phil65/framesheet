@@ -120,9 +120,14 @@
     const frames = [];
     let width = 0;
     let height = 0;
+    let start = 0;
     for (let i = 0; i < track.frameCount; i++) {
       const { image } = await decoder.decode({ frameIndex: i });
-      frames.push([image.timestamp / 1e6, (image.duration || 0) / 1e6]);
+      const ms = (image.duration || 0) / 1000;
+      // Browsers clamp animated GIF/WebP frame delays <= 10 ms to 100 ms.
+      const shown = (track.frameCount > 1 && ms <= 10 ? 100 : ms) / 1000;
+      frames.push([start, shown]);
+      start += shown;
       width = image.displayWidth;
       height = image.displayHeight;
       image.close();
