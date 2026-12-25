@@ -163,21 +163,31 @@ def inspect(
         animations = timing.parse_timings(s.js("() => window.__framesheet.timings()"))
         info = timing.detect_duration(animations, duration)
         times = timing.sample_times(info.seconds, frames)
-        eps = timing.epsilon(info.seconds)
+        probe = timing.loop_probe(animations, info)
         targets = s.js("() => window.__framesheet.animatedTargets()")
         canvas = as_rect(s.js("() => window.__framesheet.canvasRect()"))
         viewbox = s.js("() => window.__framesheet.viewBox()")
         is_svg_doc = bool(s.js("() => window.__framesheet.isSvgDoc"))
         snaps: dict[float, Snapshot] = {}
         heat: dict[float, Image.Image] = {}
-        measured = {*times, round(eps, 4), at}
+        probe_images: dict[float, Image.Image] = {}
+        probe_times = (
+            {probe.start, probe.step, probe.end}
+            if probe.start is not None and probe.step is not None and probe.end is not None
+            else set()
+        )
+        measured = {*times, at}
         extra = {round(info.seconds * i / heat_frames, 4) for i in range(heat_frames)}
-        for t in sorted(measured | extra):
+        for t in sorted(measured | extra | probe_times):
             if t in measured:
                 snaps[t] = s.snapshot(t, overflow=src.kind == "html")
-                heat[t] = snaps[t].image
+                image = snaps[t].image
             else:
-                heat[t] = s.screenshot(t)
+                image = s.screenshot(t)
+            if t <= times[-1]:
+                heat[t] = image
+            if t in probe_times:
+                probe_images[t] = image
         # After the samples: with the elements that scripts added on the way.
         description = s.js("() => window.__framesheet.describe()")
         page_ids = s.js("() => window.__framesheet.pageIds()")
@@ -189,17 +199,17 @@ def inspect(
     moving = any(m.changed_ratio > 0 for m in metrics)
     findings = _static_findings(src.kind, text, page_ids)
     findings += _motion_findings(info, moving)
-    loop = _loop_info(
-        info, moving, snaps[times[0]].image, snaps[round(eps, 4)].image, images[-1], dsf
-    )
+    loop = _loop_info(probe, moving, probe_images, dsf)
     if loop.checked and loop.seamless is False:
+        assert probe.end is not None
+        assert probe.start is not None
         findings.append(
             Finding(
                 severity="warning",
                 code="non-seamless-loop",
                 message=f"The loop jumps at the cycle end: {loop.detail}.",
                 check="render",
-                times=[times[-1], 0.0],
+                times=[probe.end, probe.start],
             )
         )
     geo = analysis.Geometry.build(
@@ -309,19 +319,21 @@ def _motion_findings(info: DurationInfo, moving: bool) -> list[Finding]:
 
 
 def _loop_info(
-    info: DurationInfo,
+    probe: timing.LoopProbe,
     moving: bool,
-    first: Image.Image,
-    after_first: Image.Image,
-    last: Image.Image,
+    probe_images: dict[float, Image.Image],
     scale: float,
 ) -> LoopInfo:
     if not moving:
         return LoopInfo(checked=False, detail="no motion")
-    if not info.looping:
-        return LoopInfo(checked=False, detail="finite animation (does not repeat)")
-    if info.method == "fallback":
-        return LoopInfo(checked=False, detail="cycle length unknown (JS-driven); pass --duration")
+    if probe.skip_reason is not None:
+        return LoopInfo(checked=False, detail=probe.skip_reason)
+    assert probe.start is not None
+    assert probe.step is not None
+    assert probe.end is not None
+    first = probe_images[probe.start]
+    after_first = probe_images[probe.step]
+    last = probe_images[probe.end]
     seam, box = compose.diff_stats(last, first)
     step, _ = compose.diff_stats(first, after_first)
     seamless = seam <= SEAM_MIN_RATIO or seam <= SEAM_STEP_FACTOR * step + SEAM_MIN_RATIO / 2

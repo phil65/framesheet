@@ -396,6 +396,66 @@ def test_chained_animationend_is_deterministic(tmp_path):
     assert xs == sorted(xs)  # monotonic, never jumps backward on frame 4
 
 
+def test_staggered_delays_intro_and_long_period_are_not_false_loop_jumps(tmp_path):
+    # Regression (#8): staggered delays, finite intro + loop, and >60s period must not
+    # trigger false non-seamless-loop warnings.
+    rm = "@media (prefers-reduced-motion:reduce){*{animation:none}}"
+    dots = tmp_path / "dots.html"
+    dots.write_text(
+        f"<!doctype html><style>{rm} @keyframes p{{0%,100%{{transform:scale(1)}}"
+        "50%{transform:scale(2)}} i{display:inline-block;width:60px;height:60px;margin:60px;"
+        "background:red;animation:p 1.2s ease-in-out infinite}</style>"
+        '<i></i><i style="animation-delay:.2s"></i><i style="animation-delay:.4s"></i>',
+        encoding="utf-8",
+    )
+    r_dots = framesheet.inspect(dots, frames=6, heat_frames=0, out=tmp_path / "out_dots")
+    assert r_dots.loop.checked is True
+    assert r_dots.loop.seamless is True
+    assert "non-seamless-loop" not in _codes(r_dots)
+
+    intro = tmp_path / "intro.html"
+    intro.write_text(
+        f"<!doctype html><style>{rm} @keyframes r{{to{{transform:rotate(1turn)}}}}"
+        " @keyframes f{from{opacity:0}}"
+        "#s{width:160px;height:100px;margin:80px;background:linear-gradient(red,blue);"
+        "animation:r 2.2s linear infinite} h1{font-size:90px;animation:f 3s both}</style>"
+        '<div id="s"></div><h1>Hello</h1>',
+        encoding="utf-8",
+    )
+    r_intro = framesheet.inspect(intro, frames=6, heat_frames=0, out=tmp_path / "out_intro")
+    assert r_intro.loop.checked is True
+    assert r_intro.loop.seamless is True
+    assert "non-seamless-loop" not in _codes(r_intro)
+
+    slow = tmp_path / "slow.html"
+    slow.write_text(
+        f"<!doctype html><style>{rm} @keyframes r{{to{{transform:rotate(1turn)}}}}"
+        "#s{width:300px;height:200px;margin:80px;background:linear-gradient(red,blue);"
+        'animation:r 100s linear infinite}</style><div id="s"></div>',
+        encoding="utf-8",
+    )
+    r_slow = framesheet.inspect(slow, frames=4, heat_frames=0, out=tmp_path / "out_slow")
+    assert r_slow.loop.checked is False
+    assert "non-seamless-loop" not in _codes(r_slow)
+
+
+def test_short_jumping_loop_295ms_is_detected(tmp_path):
+    # Regression (#18): a 295 ms jumping loop must not round to 300 ms and look seamless.
+    svg = tmp_path / "l295.svg"
+    svg.write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 100" width="400" height="100">'
+        '<title>x</title><rect y="20" width="60" height="60" fill="red">'
+        '<animate attributeName="x" values="0;340" dur="295ms" repeatCount="indefinite"/>'
+        "</rect></svg>",
+        encoding="utf-8",
+    )
+    r = framesheet.inspect(svg, frames=4, heat_frames=0, out=tmp_path / "out")
+    assert r.duration.seconds == pytest.approx(0.295)
+    assert r.loop.checked is True
+    assert r.loop.seamless is False
+    assert "non-seamless-loop" in _codes(r)
+
+
 @pytest.mark.parametrize("hidden", ['<div style="display:none">', "<details><summary>x</summary>"])
 def test_lazy_image_that_is_not_rendered_does_not_time_out(tmp_path, hidden):
     # A lazy image in a closed tab, dialog or <details> never loads and has no box.

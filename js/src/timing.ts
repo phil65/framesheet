@@ -35,8 +35,54 @@ function gcd(a: number, b: number): number {
 }
 
 function lcm(periods: number[]): number {
-  const ticks = periods.map((p) => Math.max(1, pyRound(p * 100))); // 10 ms resolution
-  return ticks.reduce((a, b) => (a / gcd(a, b)) * b) / 100;
+  if (periods.length === 1) return periods[0];
+  const ticks = periods.map((p) => Math.max(1, pyRound(p * 1000))); // 1 ms resolution
+  const limit = MAX_SECONDS * 1000;
+  let cur = ticks[0];
+  for (let i = 1; i < ticks.length; i++) {
+    cur = (cur / gcd(cur, ticks[i])) * ticks[i];
+    if (cur > limit) return Number.POSITIVE_INFINITY;
+  }
+  return cur / 1000;
+}
+
+/** Where to measure the loop seam (or why no complete cycle can be checked). */
+export interface LoopProbe {
+  start: number | null;
+  step: number | null;
+  end: number | null;
+  skipReason: string | null;
+}
+
+/** Return the steady-state repeating cycle `[start, start + cycle]` for loop checking. */
+export function loopProbe(animations: AnimationTiming[], info: DurationInfo): LoopProbe {
+  const skip = (skipReason: string): LoopProbe => ({ start: null, step: null, end: null, skipReason });
+  if (!info.looping) return skip("finite animation (does not repeat)");
+  if (info.method === "fallback") return skip("cycle length unknown (JS-driven); pass --duration");
+  if (info.method === "override") {
+    const eps = epsilon(info.seconds);
+    return { start: 0, step: pyRound(eps, 4), end: pyRound(info.seconds - eps, 4), skipReason: null };
+  }
+  const infinite = animations.filter((a) => a.iterations === null);
+  const finite = animations.filter((a) => a.iterations !== null && a.end !== null);
+  const periods = [...new Set(infinite.map((a) => pyRound(a.period, 3)))].sort((a, b) => a - b);
+  if (periods.length === 0) return skip("finite animation (does not repeat)");
+  const cycle = lcm(periods);
+  const longest = periods[periods.length - 1];
+  if (periods.length > 1 && (cycle > LCM_FACTOR * longest || cycle > MAX_SECONDS)) {
+    return skip("multiple loop periods without a short common multiple");
+  }
+  const warmup = Math.max(...infinite.map((a) => a.start), 0);
+  const finiteEnd = finite.length ? Math.max(...finite.map((a) => a.end ?? 0)) : 0;
+  const start = Math.max(0, warmup, finiteEnd);
+  if (start + cycle > MAX_SECONDS) return skip(`cycle exceeds ${g(MAX_SECONDS)}s cap`);
+  const eps = epsilon(cycle);
+  return {
+    start: pyRound(start, 4),
+    step: pyRound(start + eps, 4),
+    end: pyRound(start + cycle - eps, 4),
+    skipReason: null,
+  };
 }
 
 /**

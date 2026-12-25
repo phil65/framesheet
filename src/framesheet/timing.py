@@ -1,5 +1,6 @@
 """Duration detection and sample-time planning."""
 
+from dataclasses import dataclass
 from functools import reduce
 import math
 from typing import Any
@@ -20,8 +21,55 @@ def parse_timings(raw: list[dict[str, Any]]) -> list[AnimationTiming]:
 
 
 def _lcm(periods: list[float]) -> float:
-    ticks = [max(1, round(p * 100)) for p in periods]  # 10 ms resolution
-    return reduce(math.lcm, ticks) / 100
+    if len(periods) == 1:
+        return periods[0]
+    ticks = [max(1, round(p * 1000)) for p in periods]  # 1 ms resolution
+    return reduce(math.lcm, ticks) / 1000
+
+
+@dataclass(frozen=True)
+class LoopProbe:
+    """Where to measure the loop seam (or why no complete cycle can be checked)."""
+
+    start: float | None = None
+    step: float | None = None
+    end: float | None = None
+    skip_reason: str | None = None
+
+
+def loop_probe(animations: list[AnimationTiming], info: DurationInfo) -> LoopProbe:
+    """Return the steady-state repeating cycle ``[start, start + cycle]`` for loop checking."""
+    if not info.looping:
+        return LoopProbe(skip_reason="finite animation (does not repeat)")
+    if info.method == "fallback":
+        return LoopProbe(skip_reason="cycle length unknown (JS-driven); pass --duration")
+    if info.method == "override":
+        eps = epsilon(info.seconds)
+        return LoopProbe(start=0.0, step=round(eps, 4), end=round(info.seconds - eps, 4))
+    infinite = [a for a in animations if a.iterations is None]
+    periods = sorted({round(a.period, 3) for a in infinite})
+    cycle = _lcm(periods) if periods else 0.0
+    finite = [a for a in animations if a.iterations is not None and a.end is not None]
+    start = max(
+        0.0,
+        max((a.start for a in infinite), default=0.0),
+        max((a.end or 0.0 for a in finite), default=0.0),
+    )
+    skip: str | None = None
+    if not periods:
+        skip = "finite animation (does not repeat)"
+    elif len(periods) > 1 and (cycle > LCM_FACTOR * periods[-1] or cycle > MAX_SECONDS):
+        skip = "multiple loop periods without a short common multiple"
+    elif start + cycle > MAX_SECONDS:
+        skip = f"cycle exceeds {MAX_SECONDS:g}s cap"
+    if skip is not None:
+        return LoopProbe(skip_reason=skip)
+    eps = epsilon(cycle)
+    return LoopProbe(
+        start=round(start, 4),
+        step=round(start + eps, 4),
+        end=round(start + cycle - eps, 4),
+    )
 
 
 def detect_duration(
