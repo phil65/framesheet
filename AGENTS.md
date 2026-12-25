@@ -81,10 +81,14 @@ times and visits them in order.
    the fake clock for one frame (17 ms) so rAF content has painted, then `seek(0)`.
 3. `seek(t)`:
    - JS: `page.clock.run_for(delta_ms)` fires due timers/rAF callbacks in order.
-   - SMIL: `pauseAnimations()` + `setCurrentTime(t)` on each outermost `<svg>`.
+   - SMIL: `pauseAnimations()` + `setCurrentTime(t - birth)` on each outermost `<svg>`, where
+     `birth` is the virtual time it was first seen (0 at load, later if a script inserts it).
    - CSS animations/transitions + Web Animations: `document.getAnimations()` -> `pause()`,
-     `currentTime = (t - birth) * 1000`, where `birth` is the virtual time the animation
-     was first seen (0 for everything present at load).
+     `currentTime = base + (t - birth) * 1000 * playbackRate`, where `birth` is the virtual
+     time the run was first seen (0 for everything present at load) and `base` is where it
+     begins (0, or the end when it plays backwards). At its end the animation gets
+     `finish()`, so `onfinish` runs; if the page plays, reverses or changes it, a new run
+     begins. Paused animations and scroll timelines are left alone.
    - `settle()`: awaits two tiny Web Animations on the real document timeline, i.e. two
      real compositor frames (rAF is faked, so it cannot be used for this).
 4. Chromium runs with `--disable-threaded-animation`: compositor-thread animations race

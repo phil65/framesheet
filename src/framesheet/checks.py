@@ -7,10 +7,14 @@ Render-time checks (geometry over time) live in :mod:`framesheet.analysis`.
 from collections import Counter
 from html.parser import HTMLParser
 import re
+from typing import TYPE_CHECKING
 import xml.etree.ElementTree as ET
 
 from framesheet.models import Finding, Severity
 
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 SVG_NS = "http://www.w3.org/2000/svg"
 LARGE_SVG_KB = 100
@@ -235,11 +239,15 @@ class _HTMLCollector(HTMLParser):
 _SVG_REF_TAGS = {"use", "mpath", "textpath", "lineargradient", "radialgradient", "pattern"}
 
 
-def check_html_source(raw: str) -> list[Finding]:
-    """Static checks for an HTML document: ids, internal references, reduced motion."""
+def check_html_source(raw: str, *, page_ids: Iterable[str] = ()) -> list[Finding]:
+    """Static checks for an HTML document: ids, internal references, reduced motion.
+
+    ``page_ids``: ids of the rendered page. References to them are not broken, even if a
+    script adds the element (e.g. an icon sprite).
+    """
     parser = _HTMLCollector()
     parser.feed(raw)
     parser.close()  # flushes buffered data, e.g. an unclosed <style> at the end
     css = "\n".join(parser.css)
-    refs = parser.refs | set(_URL_REF.findall(css))
+    refs = (parser.refs | set(_URL_REF.findall(css))) - set(page_ids)
     return [*_id_findings(parser.ids, refs), *check_css(css, svg="<svg" in raw.lower())]

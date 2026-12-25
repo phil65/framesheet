@@ -115,6 +115,15 @@ describe("inspect() on the Python fixtures", () => {
     expect(f.element!.startsWith("div.badge")).toBe(true);
   });
 
+  it("a line-height below the font height is no text overflow", async () => {
+    const h1 = (id: string, lh: string, css = "") =>
+      `<h1 id="${id}" style="margin:0;font:700 48px/${lh} sans-serif;${css}">Typo<b>graphy</b></h1>`;
+    const html = `<!doctype html>${h1("one", "1")}${h1("less", ".9")}${h1("low", "1", "height:30px")}`;
+    const r = await inspect(html, { browser: browser(), frames: 2, heatFrames: 0 });
+    const overflow = r.findings.filter((f) => f.code === "text-overflow");
+    expect(overflow.map((f) => f.element)).toEqual(["h1#low"]);
+  });
+
   it("sheet geometry and last tile time", async () => {
     const r = await inspected("fly_out.svg");
     const sheet = decode(r.images.sheet);
@@ -228,5 +237,67 @@ describe("inspect() on the Python fixtures", () => {
   it("validates options", async () => {
     await expect(inspect(fixture("finite.svg"), { browser: browser(), frames: 1 })).rejects.toThrow(/frames/);
     await expect(inspect(fixture("missing.svg"), { browser: browser() })).rejects.toThrow(/Input not found/);
+  });
+});
+
+describe("inspect() on content that a script adds", () => {
+  it("SMIL in an inserted SVG starts at its insertion", async () => {
+    const svg =
+      '<svg width="400" height="40"><rect width="40" height="40" fill="red">' +
+      '<animate attributeName="x" from="0" to="300" dur="1s" fill="freeze"/></rect></svg>';
+    const r = await inspect(
+      "<!doctype html><style>body{margin:0}svg{display:block}</style><div id='h'></div>" +
+        `<script>setTimeout(()=>{h.innerHTML='${svg}'},400)</script>`,
+      { browser: browser(), duration: 1.6, frames: 9, heatFrames: 0, keepFrames: true },
+    );
+    const xs = r.images.frames!.map((png) => {
+      const { data, width } = decode(png);
+      for (let x = 0; x < width; x++) if (data[(20 * width + x) * 4 + 1] < 128) return x;
+      return null;
+    });
+    expect(xs.slice(0, 2)).toEqual([null, null]);
+    [0, 60, 120, 180, 240, 300].forEach((x, i) => expect(Math.abs(xs[i + 2]! - x)).toBeLessThanOrEqual(2));
+  });
+
+  const toast = (x: string) =>
+    `<div id="toast" style="position:absolute;left:${x}px;width:90px;height:20px">Saved</div>`;
+
+  it("checks the added elements", async () => {
+    const r = await inspect(
+      "<!doctype html><style>body{margin:0}</style><p>a</p><script>setTimeout(()=>" +
+        `document.body.insertAdjacentHTML('beforeend','${toast("350")}<p>b</p>'),100)</script>`,
+      { browser: browser(), size: [400, 300], duration: 1, frames: 3, heatFrames: 0 },
+    );
+    const f = r.findings.find((x) => x.code === "outside-bounds")!;
+    expect(f.element).toBe('div#toast "Saved"');
+    expect(f.times).toEqual(r.report.times.slice(1));
+    const boxes = Object.fromEntries(r.report.elements.map((e) => [e.element, e.boxes]));
+    expect(boxes['div#toast "Saved"'].map((b) => b && [b[0], b[2]])).toEqual([null, [350, 90], [350, 90]]);
+    expect(Object.keys(boxes)).toContain('p[2] "b"');
+  });
+
+  it("treats an element that is rendered anew for every frame as one", async () => {
+    const r = await inspect(
+      "<!doctype html><style>body{margin:0}</style><div id='h'></div><script>let n=0;" +
+        `const draw=()=>{h.innerHTML=\`<section>${toast("${350+n}")}</section>\`;n+=10};` +
+        "draw();setInterval(draw,300)</script>",
+      { browser: browser(), size: [400, 300], duration: 1, frames: 5, heatFrames: 0 },
+    );
+    const outside = r.findings.filter((f) => f.code === "outside-bounds");
+    expect(outside.map((f) => f.times)).toEqual([r.report.times]);
+    const track = r.report.elements.find((e) => e.element === 'div#toast "Saved"')!;
+    expect(track.boxes.map((b) => b && b[0])).toEqual([350, 350, 360, 370, 380]);
+  });
+
+  it("resolves references to added ids", async () => {
+    const r = await inspect(
+      "<!doctype html><svg width='50' height='50'><use href='#early'/><use href='#late'/><use href='#gone'/></svg>" +
+        "<script>const add=(id)=>document.body.insertAdjacentHTML('beforeend'," +
+        "`<svg width='0' height='0'><symbol id='${id}'><path d=''/></symbol></svg>`);" +
+        "add('early');setTimeout(()=>{early.remove();add('late')},500)</script>",
+      { browser: browser(), duration: 1, frames: 3, heatFrames: 0 },
+    );
+    const broken = r.findings.filter((f) => f.code === "broken-ref").map((f) => f.message);
+    expect(broken).toEqual(["Broken internal reference '#gone' (no matching id)."]);
   });
 });

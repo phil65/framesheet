@@ -18,6 +18,7 @@
   const animState = new WeakMap();
   const settleAnims = new WeakSet();
   const pausedSvgs = new Set();
+  const svgBirths = new WeakMap();
   const labels = new WeakMap();
   let lastSeekT = null;
   let fontsDone = !(document.fonts && document.fonts.ready);
@@ -32,14 +33,16 @@
     return !scopeEl || (!!el && scopeEl.contains(el));
   }
 
-  let nth = null;
+  // Position among the elements with the same tag; ones added later count on from there, so
+  // that every label stays unique.
+  const nth = new WeakMap();
+  const tagCounts = new Map();
   function countTags() {
-    nth = new WeakMap();
-    const counts = new Map();
     for (const el of document.querySelectorAll("*")) {
+      if (nth.has(el)) continue;
       const tag = el.tagName.toLowerCase();
-      const n = (counts.get(tag) || 0) + 1;
-      counts.set(tag, n);
+      const n = (tagCounts.get(tag) || 0) + 1;
+      tagCounts.set(tag, n);
       nth.set(el, n);
     }
   }
@@ -58,7 +61,7 @@
     if (el.id) {
       text = `${tag}#${el.id}`;
     } else {
-      if (!nth) countTags();
+      if (!nth.has(el)) countTags();
       const idx = nth.get(el) || 1;
       const cls = el.classList && el.classList.length ? `.${el.classList[0]}` : "";
       text = `${tag}${cls}[${idx}]`;
@@ -172,13 +175,30 @@
     return out;
   }
 
+  // End of the last iteration plus delays, in ms of the animation's own time.
+  function animationEnd(a) {
+    const timing = a.effect && a.effect.getComputedTiming ? a.effect.getComputedTiming() : null;
+    return timing && typeof timing.endTime === "number" ? timing.endTime : Infinity;
+  }
+
+  // Where a run begins: 0, or the end if it plays backwards.
+  function startTime(a) {
+    if (!(a.playbackRate < 0)) return 0;
+    const end = animationEnd(a);
+    if (Number.isFinite(end)) return end;
+    return typeof a.currentTime === "number" ? a.currentTime : 0;
+  }
+
   function seek(t) {
     lastSeekT = t;
     for (const svg of outerSvgRoots()) {
       if (svg.pauseAnimations) {
+        // The timeline of an <svg> starts when it is inserted, so one that a script adds
+        // later begins at the virtual time it was first seen (like animations below).
+        if (!svgBirths.has(svg)) svgBirths.set(svg, t);
         if (!svg.animationsPaused()) pausedSvgs.add(svg);
         svg.pauseAnimations();
-        svg.setCurrentTime(t);
+        svg.setCurrentTime(t - svgBirths.get(svg));
       }
     }
     for (const a of document.getAnimations()) {
@@ -188,44 +208,46 @@
       let st = animState.get(a);
       if (!st) {
         const origPlayState = a.playState;
-        const rate = a.playbackRate;
-        const ignored = origPlayState === "paused" || origPlayState === "idle" || rate === 0;
-        st = { ignored, birth: t, origPlayState, origTime: a.currentTime, finished: false };
+        const ignored = origPlayState === "paused" || origPlayState === "idle" || a.playbackRate === 0;
+        st = { ignored, origPlayState, birth: t, base: 0, rate: a.playbackRate, finished: false };
         animState.set(a, st);
-        if (ignored) continue;
-      } else if (st.ignored) {
-        if (a.playState !== "running" || a.playbackRate === 0) continue;
-        st.ignored = false;
-        st.birth = t;
-        st.origPlayState = "running";
-        st.origTime = a.currentTime;
+        if (!ignored) st.base = startTime(a);
       }
-      if (st.finished) continue;
       const rate = a.playbackRate;
-      const timing = a.effect && a.effect.getComputedTiming ? a.effect.getComputedTiming() : null;
-      const endTime = timing && typeof timing.endTime === "number" ? timing.endTime : Infinity;
-      const dt = Math.max(0, t - st.birth) * 1000;
-      if (rate > 0) {
-        const local = dt * rate;
-        if (Number.isFinite(endTime) && local >= endTime) {
-          st.finished = true;
-          try { a.finish(); } catch (e) { a.pause(); a.currentTime = endTime; }
-        } else {
-          a.pause();
-          a.currentTime = local;
+      if (st.ignored) {
+        if (a.playState !== "running" || rate === 0) {
+          st.base = typeof a.currentTime === "number" ? a.currentTime : 0;
+          continue;
         }
-      } else if (rate < 0) {
-        const base = Number.isFinite(endTime)
-          ? endTime
-          : (typeof st.origTime === "number" ? st.origTime : 0);
-        const local = base + dt * rate;
-        if (local <= 0) {
-          st.finished = true;
-          try { a.finish(); } catch (e) { a.pause(); a.currentTime = 0; }
-        } else {
-          a.pause();
-          a.currentTime = local;
-        }
+        // The page started it: it goes on from where it stood.
+        st.ignored = false;
+        st.origPlayState = "running";
+        st.birth = t;
+        st.rate = rate;
+      } else if (st.finished) {
+        // seek() leaves animations paused or finished, so a running one was started again
+        // by the page (play() or reverse(), often in onfinish): a new run begins here.
+        if (a.playState !== "running" || rate === 0) continue;
+        st.finished = false;
+        st.birth = t;
+        st.base = startTime(a);
+        st.rate = rate;
+      }
+      const endTime = animationEnd(a);
+      let local = st.base + Math.max(0, t - st.birth) * 1000 * st.rate;
+      if (rate !== st.rate) {
+        // Turned around or changed speed on the way: go on from the current position.
+        local = Math.min(Math.max(local, 0), endTime);
+        st.birth = t;
+        st.base = local;
+        st.rate = rate;
+      }
+      if ((rate > 0 && local >= endTime) || (rate < 0 && local <= 0)) {
+        st.finished = true;
+        try { a.finish(); } catch (e) { a.pause(); a.currentTime = rate > 0 ? endTime : 0; }
+      } else {
+        a.pause();
+        a.currentTime = local;
       }
     }
     // Force style + layout so geometry queries and the next paint see the new state.
@@ -308,19 +330,58 @@
 
   let elementList = null;
   let indexOf = null;
+  let descriptions = null; // of elementList, taken when the element was first seen
+  // Ids an HTML page had at any snapshot, for references to elements that a script adds (a
+  // standalone SVG has to work without scripts, as in <img>).
+  const pageIds = new Set();
+  let slots = null; // place in the document -> index, at the last update
+
+  function parentIndex(el) {
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      const i = indexOf.get(p);
+      if (i != null) return i;
+    }
+    return -1;
+  }
+
+  // Append the elements that were added since the last call. One that took the place of a
+  // removed element (a page that renders its markup anew for every frame) keeps its index.
+  function updateElements() {
+    const previous = slots;
+    slots = new Map();
+    const counts = new Map();
+    const all = scopeEl ? [scopeEl, ...scopeEl.querySelectorAll("*")] : document.querySelectorAll("*");
+    for (const el of all) {
+      const tag = el.tagName.toLowerCase();
+      if (tag === "html" || tag === "body" || el === document.documentElement) continue;
+      if (nonRendered(el)) continue;
+      const parent = parentIndex(el);
+      const place = `${parent} ${tag} ${el.id}`;
+      const n = (counts.get(place) || 0) + 1;
+      counts.set(place, n);
+      const slot = `${place} ${n}`;
+      let i = indexOf.get(el);
+      if (i == null || elementList[i] !== el) {
+        i = previous.get(slot);
+        if (i == null || elementList[i].isConnected) {
+          if (elementList.length >= MAX_ELEMENTS) break;
+          i = elementList.length;
+          descriptions.push({ i, tag, label: label(el), svg: el instanceof SVGElement, parent });
+        }
+        elementList[i] = el;
+        indexOf.set(el, i);
+      }
+      slots.set(slot, i);
+    }
+  }
 
   function elements() {
     if (!elementList) {
       elementList = [];
-      const all = scopeEl ? [scopeEl, ...scopeEl.querySelectorAll("*")] : document.querySelectorAll("*");
-      for (const el of all) {
-        if (elementList.length >= MAX_ELEMENTS) break;
-        const tag = el.tagName.toLowerCase();
-        if (tag === "html" || tag === "body" || el === document.documentElement) continue;
-        if (nonRendered(el)) continue;
-        elementList.push(el);
-      }
-      indexOf = new Map(elementList.map((el, i) => [el, i]));
+      indexOf = new WeakMap();
+      descriptions = [];
+      slots = new Map();
+      updateElements();
     }
     return elementList;
   }
@@ -344,10 +405,14 @@
   }
 
   // One geometry snapshot: [index, clientRect, userRect, visible] for every rendered element.
+  // Also adds the elements and ids that a script created since the last snapshot.
   function measure() {
     const cache = new WeakMap();
     const out = [];
-    for (const [i, el] of elements().entries()) {
+    elements();
+    updateElements();
+    if (!isSvgDoc) for (const el of document.querySelectorAll("[id]")) pageIds.add(el.id);
+    for (const [i, el] of elementList.entries()) {
       if (!el.isConnected) continue;
       const r = el.getBoundingClientRect();
       if (!(r.width > 0 || r.height > 0)) continue;
@@ -359,17 +424,29 @@
     return out;
   }
 
+  // Every element seen so far; call it after the last measure().
   function describe() {
-    const els = elements();
-    return els.map((el, i) => {
-      const tag = el.tagName.toLowerCase();
-      let parent = -1;
-      for (let p = el.parentElement; p; p = p.parentElement) {
-        const j = indexOf.get(p);
-        if (j != null) { parent = j; break; }
-      }
-      return { i, tag, label: label(el), svg: el instanceof SVGElement, parent };
-    });
+    elements();
+    return descriptions;
+  }
+
+  // How far the font box (ascent + descent) of the text in `el` reaches below its lines: it
+  // is centred on them and higher than a small line-height, which cuts nothing off.
+  let textMetrics = null;
+  function fontOverhang(el) {
+    textMetrics ||= new OffscreenCanvas(1, 1).getContext("2d");
+    let max = 0;
+    const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    while (texts.nextNode()) {
+      if (!texts.currentNode.data.trim()) continue;
+      const cs = getComputedStyle(texts.currentNode.parentElement);
+      const lineHeight = parseFloat(cs.lineHeight); // NaN for "normal", which always fits
+      textMetrics.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+      const m = textMetrics.measureText("x");
+      const overhang = (m.fontBoundingBoxAscent + m.fontBoundingBoxDescent - lineHeight) / 2;
+      if (overhang > max) max = overhang;
+    }
+    return max;
   }
 
   // HTML text overflow: elements with their own text whose content is larger than the box.
@@ -380,16 +457,28 @@
       const ownText = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
       if (!ownText || el.clientWidth === 0) continue;
       const dx = el.scrollWidth - el.clientWidth;
-      const dy = el.scrollHeight - el.clientHeight;
+      let dy = el.scrollHeight - el.clientHeight;
+      if (dy > 1 && getComputedStyle(el).overflowY === "visible" && dy <= fontOverhang(el) + 1) dy = 0;
       if (dx > 1 || dy > 1) out.push([i, dx, dy]);
     }
     return out;
   }
 
+  // play(), reverse() and updatePlaybackRate() of the page take effect at the next real
+  // frame: until then `playbackRate` is the old one.
+  async function seekSettled(t) {
+    const pending = document.getAnimations().filter(
+      (a) => a.pending && a.timeline === document.timeline && !settleAnims.has(a),
+    );
+    await Promise.allSettled(pending.map((a) => a.ready));
+    return seek(t);
+  }
+
   // Wait for real (compositor) frames. requestAnimationFrame and timers are faked by the
   // Playwright clock, but Web Animations still tick on the real document timeline.
-  // If an event handler (animationend, onfinish) starts a new animation during settle,
-  // re-seek at the same virtual time so it is pinned at its first frame deterministically.
+  // If an event handler (animationend, onfinish) starts an animation during settle, a new
+  // one, a finished one again or an <svg> it inserts, re-seek at the same virtual time so it
+  // is pinned at its first frame deterministically.
   async function settle(count = 2) {
     const MAX_ROUNDS = 4;
     for (let round = 0; round < MAX_ROUNDS; round++) {
@@ -401,17 +490,20 @@
       }
       if (lastSeekT === null) break;
       const hasNew = document.getAnimations().some(
-        (a) => !settleAnims.has(a) && a.timeline === document.timeline && !animState.has(a)
+        (a) => !settleAnims.has(a) && a.timeline === document.timeline
           && a.playState === "running" && a.playbackRate !== 0,
-      );
+      ) || outerSvgRoots().some((svg) => svg.pauseAnimations && !svg.animationsPaused());
       if (!hasNew) break;
-      seek(lastSeekT);
+      await seekSettled(lastSeekT);
     }
     return true;
   }
 
+  // Lazy images that Chromium does not load: outside the viewport, or not rendered at all
+  // (display: none, closed <details>).
   function isOffscreenLazy(img) {
     if (img.loading !== "lazy") return false;
+    if (img.checkVisibility && !img.checkVisibility()) return true;
     const r = img.getBoundingClientRect();
     return r.bottom < 0 || r.right < 0 || r.top > window.innerHeight || r.left > window.innerWidth;
   }
@@ -458,8 +550,7 @@
           try { a.finish(); } catch (e) { /* infinite */ }
         }
       } else if (st.origPlayState === "running" && a.playState === "paused") {
-        const timing = a.effect && a.effect.getComputedTiming ? a.effect.getComputedTiming() : null;
-        const endTime = timing && typeof timing.endTime === "number" ? timing.endTime : Infinity;
+        const endTime = animationEnd(a);
         const cur = typeof a.currentTime === "number" ? a.currentTime : 0;
         if ((a.playbackRate > 0 && Number.isFinite(endTime) && cur >= endTime)
             || (a.playbackRate < 0 && cur <= 0)) {
@@ -473,8 +564,9 @@
   }
 
   window.__framesheet = {
-    isSvgDoc, timings, seek, settle, measure, describe, animatedTargets, canvasRect, viewBox, htmlOverflow,
+    isSvgDoc, timings, seek: seekSettled, settle, measure, describe, animatedTargets, canvasRect, viewBox, htmlOverflow,
     isReady, ready, scope, resume,
+    pageIds: () => [...pageIds],
     hasScript: () => document.querySelectorAll("script").length > 0,
     canvasCount: () => document.querySelectorAll("canvas").length,
   };

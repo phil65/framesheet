@@ -152,8 +152,12 @@ const labelOf = (el: ParsedElement) => {
   return id ? `${el.tag}#${id}` : el.tag;
 };
 
-/** Static checks for a standalone SVG document (portability, references, pitfalls). */
-export function checkSvgParsed(raw: string, doc: ParsedDocument): Finding[] {
+/**
+ * Static checks for a standalone SVG document (portability, references, pitfalls).
+ *
+ * `pageIds`: ids of the HTML page around it (`inspectPage` with a locator), if any.
+ */
+export function checkSvgParsed(raw: string, doc: ParsedDocument, pageIds: Iterable<string> = []): Finding[] {
   const out: Finding[] = [];
   const sizeKb = Buffer.byteLength(raw, "utf8") / 1024;
   if (sizeKb > LARGE_SVG_KB) {
@@ -226,12 +230,18 @@ export function checkSvgParsed(raw: string, doc: ParsedDocument): Finding[] {
   }
   const css = cssBlocks.join("\n");
   for (const ref of urlRefs(css)) refs.add(ref);
+  for (const id of pageIds) refs.delete(id);
   out.push(...idFindings(ids, refs), ...checkCss(css, { svg: true }));
   return out;
 }
 
-/** Static checks for an HTML document: ids, internal references, reduced motion. */
-export function checkHtmlParsed(raw: string, doc: ParsedDocument): Finding[] {
+/**
+ * Static checks for an HTML document: ids, internal references, reduced motion.
+ *
+ * `pageIds`: ids of the rendered page. References to them are not broken, even if a script
+ * adds the element (e.g. an icon sprite).
+ */
+export function checkHtmlParsed(raw: string, doc: ParsedDocument, pageIds: Iterable<string> = []): Finding[] {
   const ids = new Map<string, number>();
   const refs = new Set<string>();
   const css: string[] = [];
@@ -250,12 +260,18 @@ export function checkHtmlParsed(raw: string, doc: ParsedDocument): Finding[] {
   }
   const cssText = css.join("\n");
   for (const ref of urlRefs(cssText)) refs.add(ref);
+  for (const id of pageIds) refs.delete(id);
   return [...idFindings(ids, refs), ...checkCss(cssText, { svg: raw.toLowerCase().includes("<svg") })];
 }
 
 /** All static findings for one source text (parsed on `page`). */
-export async function staticFindings(page: Page, kind: "svg" | "html", text: string | null): Promise<Finding[]> {
+export async function staticFindings(
+  page: Page,
+  kind: "svg" | "html",
+  text: string | null,
+  pageIds: Iterable<string> = [],
+): Promise<Finding[]> {
   if (!text) return [];
   const doc = await parseSource(page, text, kind);
-  return kind === "svg" ? checkSvgParsed(text, doc) : checkHtmlParsed(text, doc);
+  return kind === "svg" ? checkSvgParsed(text, doc, pageIds) : checkHtmlParsed(text, doc, pageIds);
 }

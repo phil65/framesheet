@@ -320,7 +320,6 @@ export async function inspect(source: string, options: InspectOptions = {}): Pro
     await driver.inject();
     await driver.start();
     const isSvgDoc = Boolean(await driver.js("window.__framesheet.isSvgDoc"));
-    const findings = text ? await runStaticChecks(renderer.page, src.kind, text) : [];
     return await pipeline({
       driver,
       renderer,
@@ -330,7 +329,7 @@ export async function inspect(source: string, options: InspectOptions = {}): Pro
       viewport,
       dsf,
       isSvgDoc,
-      staticFindings: findings,
+      source: text,
       consoleErrors,
       overflow: src.kind === "html",
       options,
@@ -460,12 +459,11 @@ export async function inspectPage(page: Page, options: InspectPageOptions = {}):
     const scopeIsSvg = handle ? await handle.evaluate((el) => el instanceof SVGElement) : false;
     const isSvgDoc = scopeIsSvg || Boolean(await driver.js("window.__framesheet.isSvgDoc"));
     const kind: SourceKind = isSvgDoc ? "svg" : "html";
-    let findings: Finding[] = [];
+    let markup: string | null = null;
     if (options.staticChecks) {
-      const markup = handle
+      markup = handle
         ? await handle.evaluate((el) => el.outerHTML)
         : await frame.evaluate(() => document.documentElement.outerHTML);
-      findings = await runStaticChecks(renderer.page, kind, markup);
     }
     const url = frame.url();
     const label = locator ? `${url} ${String(locator)}` : url;
@@ -478,7 +476,7 @@ export async function inspectPage(page: Page, options: InspectPageOptions = {}):
       viewport: [vp.width, vp.height],
       dsf,
       isSvgDoc,
-      staticFindings: findings,
+      source: markup,
       consoleErrors,
       overflow: true,
       options,
@@ -506,11 +504,12 @@ interface PipelineInput {
   renderer: Renderer;
   label: string;
   title: string;
-  kind: SourceKind;
+  kind: Exclude<SourceKind, "video">;
   viewport: [number, number];
   dsf: number;
   isSvgDoc: boolean;
-  staticFindings: Finding[];
+  /** Markup for the static checks (null: none). */
+  source: string | null;
   consoleErrors: string[];
   overflow: boolean;
   options: SampleOptions;
@@ -521,12 +520,10 @@ async function pipeline(p: PipelineInput): Promise<Inspection> {
   const frames = options.frames ?? 12;
   const at = options.at ?? 0;
   const heatFrames = options.heatFrames ?? 48;
-  const findings = [...p.staticFindings];
   const animations = parseTimings(await s.js<unknown[]>("window.__framesheet.timings()"));
   const info = detectDuration(animations, options.duration);
   const times = sampleTimes(info.seconds, frames);
   const eps = pyRound(epsilon(info.seconds), 4);
-  const description = await s.js<import("./analysis.js").Description[]>("window.__framesheet.describe()");
   const targets = await s.js<Record<string, string[]>>("window.__framesheet.animatedTargets()");
   const canvas = asRect(await s.js<number[]>("window.__framesheet.canvasRect()"));
   const viewbox = await s.js<number[] | null>("window.__framesheet.viewBox()");
@@ -553,12 +550,16 @@ async function pipeline(p: PipelineInput): Promise<Inspection> {
       if (t <= last) motion.add(frame);
     }
   }
+  // After the samples: with the elements that scripts added on the way.
+  const description = await s.js<import("./analysis.js").Description[]>("window.__framesheet.describe()");
+  const pageIds = await s.js<string[]>("window.__framesheet.pageIds()");
   const consoleErrors = [...p.consoleErrors];
 
   const sheetSnaps = times.map((t) => snaps.get(t)!);
   const sheetFrames = times.map((t) => decoded.get(t)!);
   const metrics = frameMetrics(sheetFrames, times, p.dsf);
   const moving = metrics.some((m) => m.changed_ratio > 0);
+  const findings = await runStaticChecks(p.renderer.page, p.kind, p.source, pageIds);
   findings.push(...motionFindings(info, moving));
   const loop = loopInfo(info, moving, decoded.get(times[0])!, decoded.get(eps)!, sheetFrames[sheetFrames.length - 1], p.dsf);
   if (loop.checked && loop.seamless === false) {

@@ -366,3 +366,158 @@ def test_chained_animationend_is_deterministic(tmp_path):
     two = next(e for e in a.elements if e.element == "div#two")
     xs = [round(box[0]) for box in two.boxes if box]
     assert xs == sorted(xs)  # monotonic, never jumps backward on frame 4
+
+
+@pytest.mark.parametrize("hidden", ['<div style="display:none">', "<details><summary>x</summary>"])
+def test_lazy_image_that_is_not_rendered_does_not_time_out(tmp_path, hidden):
+    # A lazy image in a closed tab, dialog or <details> never loads and has no box.
+    html = (
+        "<!doctype html>"
+        "<style>@keyframes a{to{transform:translateX(200px)}}"
+        "#b{width:40px;height:40px;background:red;animation:a 1s linear infinite}</style>"
+        f'<div id="b"></div>{hidden}<img loading="lazy" width="50" height="50" '
+        "src=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>\">"
+    )
+    page = tmp_path / "hidden.html"
+    page.write_text(html, encoding="utf-8")
+    result = framesheet.inspect(page, frames=2, heat_frames=0, timeout=5.0, out=tmp_path / "out")
+    assert result.duration.seconds == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize(
+    ("script", "expected"),
+    [
+        # started again after its end (each new run begins at the first sample that sees it)
+        ("a.onfinish=()=>a.play()", [8, 168, 328, 8, 168, 328, 8, 168]),
+        ("a.onfinish=()=>a.reverse()", [8, 168, 328, 408, 248, 88, 8, 168]),
+        ("setTimeout(()=>a.play(),1000)", [8, 168, 328, 408, 408, 8, 168, 328]),
+        # changed on the way: goes on from the current position
+        ("setTimeout(()=>a.reverse(),300)", [8, 168, 328, 168, 8, 8, 8, 8]),
+        ("setTimeout(()=>{a.playbackRate=.5},100)", [8, 168, 248, 328, 408, 408, 408, 408]),
+        (
+            "a.pause();a.currentTime=250;setTimeout(()=>a.play(),300)",
+            [208, 208, 208, 368, 408, 408, 408, 408],
+        ),
+    ],
+)
+def test_animation_controlled_by_the_page(tmp_path, script, expected):
+    html = (
+        "<!doctype html><style>div{width:40px;height:40px;background:red}</style>"
+        '<div id="x"></div><script>'
+        "const a=x.animate([{transform:'none'},{transform:'translateX(400px)'}],"
+        f"{{duration:500,fill:'both'}});{script}</script>"
+    )
+    page = tmp_path / "control.html"
+    page.write_text(html, encoding="utf-8")
+    result = framesheet.inspect(page, duration=1.6, frames=9, heat_frames=0, out=tmp_path / "out")
+    boxes = next(e for e in result.elements if e.element == "div#x").boxes
+    xs = [round(box[0]) for box in boxes if box]
+    assert xs[:-1] == pytest.approx(expected, abs=2)  # every 0.2 s; the last tile is not
+
+
+def _red_x(path) -> int | None:
+    """Left edge of the red shape in a frame, or None."""
+    image = Image.open(path).convert("RGB")
+    box = image.getchannel("G").point(lambda v: 255 if v < 128 else 0).getbbox()
+    return box[0] if box else None
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        "setTimeout(insert,400)",
+        # in an event handler, i.e. while framesheet waits for the frame
+        "h.animate([{opacity:0},{opacity:1}],400).onfinish=insert",
+    ],
+)
+def test_smil_in_inserted_svg_starts_at_its_insertion(tmp_path, script):
+    # The timeline of an <svg> starts when it is inserted, not at t=0.
+    html = (
+        "<!doctype html><style>body{margin:0}svg{display:block}</style><div id='h'></div><script>"
+        'function insert(){h.innerHTML=\'<svg width="400" height="40">'
+        '<rect width="40" height="40" fill="red"><animate attributeName="x" from="0" to="300" '
+        'dur="1s" fill="freeze"/></rect></svg>\'}'
+        f"{script}</script>"
+    )
+    page = tmp_path / "inserted.html"
+    page.write_text(html, encoding="utf-8")
+    result = framesheet.inspect(
+        page, duration=1.6, frames=9, heat_frames=0, keep_frames=True, out=tmp_path / "out"
+    )
+    xs = [_red_x(frame.path) for frame in result.frames]
+    assert xs[:2] == [None, None]
+    assert xs[2:-1] == pytest.approx([0, 60, 120, 180, 240, 300], abs=2)
+
+
+_TOAST = '<div id="toast" style="position:absolute;left:{x}px;width:90px;height:20px">Saved</div>'
+
+
+def test_elements_added_by_a_script_are_checked(tmp_path):
+    page = tmp_path / "toast.html"
+    page.write_text(
+        "<!doctype html><style>body{margin:0}</style><p>a</p><script>setTimeout(()=>"
+        f"document.body.insertAdjacentHTML('beforeend','{_TOAST.format(x=350)}<p>b</p>'),100)"
+        "</script>",
+        encoding="utf-8",
+    )
+    result = framesheet.inspect(
+        page, size=(400, 300), duration=1, frames=3, heat_frames=0, out=tmp_path / "out"
+    )
+    finding = next(f for f in result.findings if f.code == "outside-bounds")
+    assert finding.element == 'div#toast "Saved"'
+    assert finding.times == result.times[1:]
+    by_el = {e.element: e.boxes for e in result.elements}
+    toast = by_el['div#toast "Saved"']
+    assert [box and (box[0], box[2]) for box in toast] == [None, (350, 90), (350, 90)]
+    assert 'p[2] "b"' in by_el  # numbered after the ones that were there at load
+
+
+def test_elements_rendered_anew_for_every_frame_are_one_element(tmp_path):
+    page = tmp_path / "render.html"
+    toast = _TOAST.format(x="${350+n}")
+    page.write_text(
+        "<!doctype html><style>body{margin:0}</style><div id='h'></div><script>let n=0;"
+        f"const draw=()=>{{h.innerHTML=`<section>{toast}</section>`;n+=10}};"
+        "draw();setInterval(draw,300)</script>",
+        encoding="utf-8",
+    )
+    result = framesheet.inspect(
+        page, size=(400, 300), duration=1, frames=5, heat_frames=0, out=tmp_path / "out"
+    )
+    outside = [f for f in result.findings if f.code == "outside-bounds"]
+    assert [f.times for f in outside] == [result.times]
+    track = next(e for e in result.elements if e.element == 'div#toast "Saved"')
+    assert [box and box[0] for box in track.boxes] == [350, 350, 360, 370, 380]
+
+
+_H1 = '<h1 id="{id}" style="margin:0;font:700 48px/{lh} sans-serif;{css}">Typo<b>graphy</b></h1>'
+
+
+def test_small_line_height_is_no_text_overflow(tmp_path):
+    # The font box is higher than a line with line-height: 1, but nothing is cut off.
+    page = tmp_path / "headings.html"
+    page.write_text(
+        "<!doctype html>"
+        + _H1.format(id="one", lh="1", css="")
+        + _H1.format(id="less", lh=".9", css="transform:scale(.5)")
+        + _H1.format(id="low", lh="1", css="height:30px")
+        + _H1.format(id="cut", lh="1", css="overflow:hidden;height:44px"),
+        encoding="utf-8",
+    )
+    result = framesheet.inspect(page, frames=2, heat_frames=0, out=tmp_path / "out")
+    overflow = [f.element for f in result.findings if f.code == "text-overflow"]
+    assert overflow == ["h1#low", "h1#cut"]
+
+
+def test_references_to_ids_that_a_script_adds_are_not_broken(tmp_path):
+    page = tmp_path / "sprite.html"
+    page.write_text(
+        "<!doctype html><svg width='50' height='50'><use href='#early'/><use href='#late'/>"
+        "<use href='#gone'/></svg><script>const add=(id)=>document.body.insertAdjacentHTML("
+        "'beforeend',`<svg width='0' height='0'><symbol id='${id}'><path d=''/></symbol></svg>`);"
+        "add('early');setTimeout(()=>{early.remove();add('late')},500)</script>",
+        encoding="utf-8",
+    )
+    result = framesheet.inspect(page, duration=1, frames=3, heat_frames=0, out=tmp_path / "out")
+    broken = [f.message for f in result.findings if f.code == "broken-ref"]
+    assert broken == ["Broken internal reference '#gone' (no matching id)."]

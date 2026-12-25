@@ -127,7 +127,8 @@ What works where:
   other elements are ignored), geometry and checks, and the images (clipped to its box,
   plus `padding`). Geometry is in the coordinates of the component's frame.
 - Afterwards the page is handed back: SMIL and animations that were running play again
-  (from where the inspection left them) and the fake clock resumes.
+  (from where the inspection left them; finite ones that it took past their end are
+  finished), paused ones stay as they were, and the fake clock resumes.
 - Static source checks are off for pages (`staticChecks: true` runs them on the
   serialised markup of the page or component).
 - A second inspection of the same page gives the same geometry and report, but Chromium

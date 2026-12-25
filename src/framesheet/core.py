@@ -160,12 +160,10 @@ def inspect(
     ) as s:
         s.load()
         text = src.text if src.text is not None else s.response_text
-        findings = _static_findings(src.kind, text)
         animations = timing.parse_timings(s.js("() => window.__framesheet.timings()"))
         info = timing.detect_duration(animations, duration)
         times = timing.sample_times(info.seconds, frames)
         eps = timing.epsilon(info.seconds)
-        description = s.js("() => window.__framesheet.describe()")
         targets = s.js("() => window.__framesheet.animatedTargets()")
         canvas = as_rect(s.js("() => window.__framesheet.canvasRect()"))
         viewbox = s.js("() => window.__framesheet.viewBox()")
@@ -180,12 +178,16 @@ def inspect(
                 heat[t] = snaps[t].image
             else:
                 heat[t] = s.screenshot(t)
+        # After the samples: with the elements that scripts added on the way.
+        description = s.js("() => window.__framesheet.describe()")
+        page_ids = s.js("() => window.__framesheet.pageIds()")
         console_errors = list(s.console_errors)
 
     sheet_snaps = [snaps[t] for t in times]
     images = [snap.image for snap in sheet_snaps]
     metrics = _frame_metrics(images, times, dsf)
     moving = any(m.changed_ratio > 0 for m in metrics)
+    findings = _static_findings(src.kind, text, page_ids)
     findings += _motion_findings(info, moving)
     loop = _loop_info(
         info, moving, snaps[times[0]].image, snaps[round(eps, 4)].image, images[-1], dsf
@@ -252,12 +254,12 @@ def inspect(
     return result
 
 
-def _static_findings(kind: str, text: str | None) -> list[Finding]:
+def _static_findings(kind: str, text: str | None, page_ids: list[str]) -> list[Finding]:
     if not text:
         return []
     if kind == "svg":
         return checks.check_svg_source(text)
-    return checks.check_html_source(text)
+    return checks.check_html_source(text, page_ids=page_ids)
 
 
 def _frame_metrics(

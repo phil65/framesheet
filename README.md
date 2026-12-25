@@ -294,7 +294,8 @@ for 2.4 s, a black flash, moves again; a caption over the target box):
 
 framesheet never takes wall-clock screenshots. Everything runs on a virtual clock:
 
-- **SMIL**: `pauseAnimations()` + `setCurrentTime(t)` on every outermost `<svg>`.
+- **SMIL**: `pauseAnimations()` + `setCurrentTime(t)` on every outermost `<svg>` (counted
+  from its insertion if a script adds it later).
 - **CSS animations/transitions and Web Animations**: every `document.getAnimations()`
   entry is paused and its `currentTime` set to `t`.
 - **JavaScript** (`requestAnimationFrame`, canvas, `Date`, `performance.now`, timers):

@@ -7,7 +7,8 @@
  *   Playwright's fake clock if it was installed before navigation (`inspect()` does that;
  *   for your own pages call `prepare(page)` before `goto`). Moving to `t` calls
  *   `page.clock.runFor(delta)`, which fires every due timer and rAF callback in order.
- * - SMIL: every outermost `<svg>` gets `pauseAnimations()` + `setCurrentTime(t)`.
+ * - SMIL: every outermost `<svg>` gets `pauseAnimations()` + `setCurrentTime(t)`
+ *   (relative to when it was first seen).
  * - CSS animations/transitions and Web Animations: `document.getAnimations()` are paused
  *   and `currentTime` is set to `t` (relative to when the animation was first seen).
  *
@@ -35,7 +36,7 @@ export interface Snapshot extends FrameGeometry {
 
 type FS = {
   __framesheet: {
-    seek(t: number): boolean;
+    seek(t: number): Promise<boolean>;
     scope(el: Element | null): boolean;
   };
 };
