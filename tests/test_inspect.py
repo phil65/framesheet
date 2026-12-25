@@ -488,3 +488,22 @@ def test_elements_rendered_anew_for_every_frame_are_one_element(tmp_path):
     assert [f.times for f in outside] == [result.times]
     track = next(e for e in result.elements if e.element == 'div#toast "Saved"')
     assert [box and box[0] for box in track.boxes] == [350, 350, 360, 370, 380]
+
+
+_H1 = '<h1 id="{id}" style="margin:0;font:700 48px/{lh} sans-serif;{css}">Typo<b>graphy</b></h1>'
+
+
+def test_small_line_height_is_no_text_overflow(tmp_path):
+    # The font box is higher than a line with line-height: 1, but nothing is cut off.
+    page = tmp_path / "headings.html"
+    page.write_text(
+        "<!doctype html>"
+        + _H1.format(id="one", lh="1", css="")
+        + _H1.format(id="less", lh=".9", css="transform:scale(.5)")
+        + _H1.format(id="low", lh="1", css="height:30px")
+        + _H1.format(id="cut", lh="1", css="overflow:hidden;height:44px"),
+        encoding="utf-8",
+    )
+    result = framesheet.inspect(page, frames=2, heat_frames=0, out=tmp_path / "out")
+    overflow = [f.element for f in result.findings if f.code == "text-overflow"]
+    assert overflow == ["h1#low", "h1#cut"]

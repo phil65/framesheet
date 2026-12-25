@@ -115,6 +115,15 @@ describe("inspect() on the Python fixtures", () => {
     expect(f.element!.startsWith("div.badge")).toBe(true);
   });
 
+  it("a line-height below the font height is no text overflow", async () => {
+    const h1 = (id: string, lh: string, css = "") =>
+      `<h1 id="${id}" style="margin:0;font:700 48px/${lh} sans-serif;${css}">Typo<b>graphy</b></h1>`;
+    const html = `<!doctype html>${h1("one", "1")}${h1("less", ".9")}${h1("low", "1", "height:30px")}`;
+    const r = await inspect(html, { browser: browser(), frames: 2, heatFrames: 0 });
+    const overflow = r.findings.filter((f) => f.code === "text-overflow");
+    expect(overflow.map((f) => f.element)).toEqual(["h1#low"]);
+  });
+
   it("sheet geometry and last tile time", async () => {
     const r = await inspected("fly_out.svg");
     const sheet = decode(r.images.sheet);

@@ -426,6 +426,25 @@
     return descriptions;
   }
 
+  // How far the font box (ascent + descent) of the text in `el` reaches below its lines: it
+  // is centred on them and higher than a small line-height, which cuts nothing off.
+  let textMetrics = null;
+  function fontOverhang(el) {
+    textMetrics ||= new OffscreenCanvas(1, 1).getContext("2d");
+    let max = 0;
+    const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    while (texts.nextNode()) {
+      if (!texts.currentNode.data.trim()) continue;
+      const cs = getComputedStyle(texts.currentNode.parentElement);
+      const lineHeight = parseFloat(cs.lineHeight); // NaN for "normal", which always fits
+      textMetrics.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+      const m = textMetrics.measureText("x");
+      const overhang = (m.fontBoundingBoxAscent + m.fontBoundingBoxDescent - lineHeight) / 2;
+      if (overhang > max) max = overhang;
+    }
+    return max;
+  }
+
   // HTML text overflow: elements with their own text whose content is larger than the box.
   function htmlOverflow() {
     const out = [];
@@ -434,7 +453,8 @@
       const ownText = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
       if (!ownText || el.clientWidth === 0) continue;
       const dx = el.scrollWidth - el.clientWidth;
-      const dy = el.scrollHeight - el.clientHeight;
+      let dy = el.scrollHeight - el.clientHeight;
+      if (dy > 1 && getComputedStyle(el).overflowY === "visible" && dy <= fontOverhang(el) + 1) dy = 0;
       if (dx > 1 || dy > 1) out.push([i, dx, dy]);
     }
     return out;
