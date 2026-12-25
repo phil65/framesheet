@@ -208,6 +208,26 @@ def test_negative_at_is_rejected(tmp_path):
         framesheet.inspect(FIXTURES / "pipeline.svg", out=tmp_path, at=-1)
 
 
+def test_keep_frames_cleans_stale_frames_from_previous_run(tmp_path):
+    # Regression (#24): re-running --keep-frames with fewer frames must remove old frame_*.png
+    # while preserving unrelated files in frames/.
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><title>x</title>'
+        '<path d="M9 9h7v7z"/></svg>'
+    )
+    out = tmp_path / "out"
+    framesheet.inspect(svg, frames=6, heat_frames=0, keep_frames=True, out=out)
+    other = out / "frames" / "notes.txt"
+    other.write_text("keep me", encoding="utf-8")
+    framesheet.inspect(svg, frames=3, heat_frames=0, keep_frames=True, out=out)
+    assert sorted(p.name for p in (out / "frames").iterdir()) == [
+        "frame_000.png",
+        "frame_001.png",
+        "frame_002.png",
+        "notes.txt",
+    ]
+
+
 def test_lazy_image_below_fold_does_not_hang(tmp_path):
     # Regression (#2): off-screen loading="lazy" images never complete and used to hang forever.
     html = (
