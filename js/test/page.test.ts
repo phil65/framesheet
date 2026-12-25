@@ -251,4 +251,13 @@ describe("inspectPage", () => {
     );
     expect(preserved).toBe(true);
   });
+
+  it("static checks of a component resolve ids of the page around it", async () => {
+    const html = `<!doctype html><svg width="0" height="0"><symbol id="ok"><path d=""/></symbol></svg>
+      <svg id="icon" width="50" height="50" viewBox="0 0 50 50"><use href="#ok"/><use href="#gone"/></svg>`;
+    await page.goto(await serve("/icon", html));
+    const r = await inspectPage(page, { locator: page.locator("#icon"), frames: 2, heatFrames: 0, staticChecks: true });
+    const broken = r.findings.filter((f) => f.code === "broken-ref").map((f) => f.message);
+    expect(broken).toEqual(["Broken internal reference '#gone' (no matching id)."]);
+  });
 });

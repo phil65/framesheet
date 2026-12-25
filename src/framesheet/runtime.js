@@ -331,6 +331,9 @@
   let elementList = null;
   let indexOf = null;
   let descriptions = null; // of elementList, taken when the element was first seen
+  // Ids an HTML page had at any snapshot, for references to elements that a script adds (a
+  // standalone SVG has to work without scripts, as in <img>).
+  const pageIds = new Set();
   let slots = null; // place in the document -> index, at the last update
 
   function parentIndex(el) {
@@ -402,12 +405,13 @@
   }
 
   // One geometry snapshot: [index, clientRect, userRect, visible] for every rendered element.
-  // Also adds the elements that a script created since the last snapshot.
+  // Also adds the elements and ids that a script created since the last snapshot.
   function measure() {
     const cache = new WeakMap();
     const out = [];
     elements();
     updateElements();
+    if (!isSvgDoc) for (const el of document.querySelectorAll("[id]")) pageIds.add(el.id);
     for (const [i, el] of elementList.entries()) {
       if (!el.isConnected) continue;
       const r = el.getBoundingClientRect();
@@ -562,6 +566,7 @@
   window.__framesheet = {
     isSvgDoc, timings, seek: seekSettled, settle, measure, describe, animatedTargets, canvasRect, viewBox, htmlOverflow,
     isReady, ready, scope, resume,
+    pageIds: () => [...pageIds],
     hasScript: () => document.querySelectorAll("script").length > 0,
     canvasCount: () => document.querySelectorAll("canvas").length,
   };

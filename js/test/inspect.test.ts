@@ -288,4 +288,16 @@ describe("inspect() on content that a script adds", () => {
     const track = r.report.elements.find((e) => e.element === 'div#toast "Saved"')!;
     expect(track.boxes.map((b) => b && b[0])).toEqual([350, 350, 360, 370, 380]);
   });
+
+  it("resolves references to added ids", async () => {
+    const r = await inspect(
+      "<!doctype html><svg width='50' height='50'><use href='#early'/><use href='#late'/><use href='#gone'/></svg>" +
+        "<script>const add=(id)=>document.body.insertAdjacentHTML('beforeend'," +
+        "`<svg width='0' height='0'><symbol id='${id}'><path d=''/></symbol></svg>`);" +
+        "add('early');setTimeout(()=>{early.remove();add('late')},500)</script>",
+      { browser: browser(), duration: 1, frames: 3, heatFrames: 0 },
+    );
+    const broken = r.findings.filter((f) => f.code === "broken-ref").map((f) => f.message);
+    expect(broken).toEqual(["Broken internal reference '#gone' (no matching id)."]);
+  });
 });

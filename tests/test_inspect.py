@@ -507,3 +507,17 @@ def test_small_line_height_is_no_text_overflow(tmp_path):
     result = framesheet.inspect(page, frames=2, heat_frames=0, out=tmp_path / "out")
     overflow = [f.element for f in result.findings if f.code == "text-overflow"]
     assert overflow == ["h1#low", "h1#cut"]
+
+
+def test_references_to_ids_that_a_script_adds_are_not_broken(tmp_path):
+    page = tmp_path / "sprite.html"
+    page.write_text(
+        "<!doctype html><svg width='50' height='50'><use href='#early'/><use href='#late'/>"
+        "<use href='#gone'/></svg><script>const add=(id)=>document.body.insertAdjacentHTML("
+        "'beforeend',`<svg width='0' height='0'><symbol id='${id}'><path d=''/></symbol></svg>`);"
+        "add('early');setTimeout(()=>{early.remove();add('late')},500)</script>",
+        encoding="utf-8",
+    )
+    result = framesheet.inspect(page, duration=1, frames=3, heat_frames=0, out=tmp_path / "out")
+    broken = [f.message for f in result.findings if f.code == "broken-ref"]
+    assert broken == ["Broken internal reference '#gone' (no matching id)."]
