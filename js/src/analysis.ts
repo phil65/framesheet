@@ -260,17 +260,17 @@ export function checkParked(geo: Geometry): Finding[] {
   for (const [index, rects] of geo.user) {
     const element = geo.elements.get(index);
     if (!element || CONTAINERS.has(element.tag)) continue;
-    let present = 0;
+    let elsewhere = false;
     const elHits: number[] = [];
     rects.forEach((rect, k) => {
       if (rect === null) return;
-      present++;
       const [x, y, w, h] = rect;
       const small = w < SMALL_FRACTION * vw && h < SMALL_FRACTION * vh;
       const coversOrigin = x <= TOLERANCE && y <= TOLERANCE && x + w >= 0 && y + h >= 0;
+      if (!coversOrigin) elsewhere = true;
       if (small && coversOrigin) elHits.push(k);
     });
-    if (elHits.length && !(originInside && elHits.length === present)) hits.set(index, elHits);
+    if (elHits.length && (elsewhere || !originInside)) hits.set(index, elHits);
   }
   return [...leaves(geo, new Set(hits.keys()))].sort(byNumber).map((index) => {
     const times = timesAt(geo, hits.get(index)!);

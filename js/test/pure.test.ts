@@ -192,6 +192,16 @@ describe("sources and layout", () => {
         ]),
       ),
     ).toEqual([]);
+    // Grows past the size limit without leaving the centre.
+    expect(
+      checkParked(
+        mk([
+          [-5, -5, 10, 10],
+          [-45, -45, 90, 90],
+          [-85, -85, 170, 170],
+        ]),
+      ),
+    ).toEqual([]);
     // Sits at (0,0) then moves away -> still flagged.
     expect(
       checkParked(

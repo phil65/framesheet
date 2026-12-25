@@ -237,18 +237,18 @@ def check_parked(geo: Geometry) -> list[Finding]:
         element = geo.elements.get(index)
         if element is None or element.tag in CONTAINERS:
             continue
-        present = 0
+        elsewhere = False
         el_hits: list[int] = []
         for k, rect in enumerate(rects):
             if rect is None:
                 continue
-            present += 1
             x, y, w, h = rect
             small = w < SMALL_FRACTION * vw and h < SMALL_FRACTION * vh
             covers_origin = x <= TOLERANCE and y <= TOLERANCE and x + w >= 0 and y + h >= 0
+            elsewhere |= not covers_origin
             if small and covers_origin:
                 el_hits.append(k)
-        if el_hits and not (origin_inside and len(el_hits) == present):
+        if el_hits and (elsewhere or not origin_inside):
             hits[index] = el_hits
     out = []
     for index in sorted(_leaves(geo, set(hits))):

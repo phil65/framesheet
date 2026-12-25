@@ -223,6 +223,10 @@ def test_centered_viewbox_origin_is_not_false_parked(tmp_path):
     r_ok = framesheet.inspect(centered, frames=4, heat_frames=0, out=tmp_path / "ok")
     assert "parked-at-origin" not in _codes(r_ok)
 
+    ripple = centered.read_text("utf-8").replace("15;10;15", "5;90")  # no longer small
+    r_ripple = framesheet.inspect(ripple, frames=4, heat_frames=0, out=tmp_path / "ripple")
+    assert "parked-at-origin" not in _codes(r_ripple)
+
     parked = tmp_path / "centered_parked.svg"
     parked.write_text(
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-100 -100 200 200"><title>x</title>'
