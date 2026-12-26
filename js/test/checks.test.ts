@@ -93,6 +93,9 @@ describe("static checks", () => {
     const raw =
       '<!doctype html><title>x</title><template><b id="x"></b></template><template><i id="x"></i></template><p>hi</p>';
     expect(await html(raw)).toEqual([]);
+    // the element itself is part of the page, unless it's inside another template
+    const own = '<template id="x"><template id="y"></template></template><p id="x">hi</p><p id="y">hi</p>';
+    expect((await html(own)).map((f) => f.message)).toEqual(["Duplicate id='x' (2 occurrences)."]);
   });
 
   it("does not flag data: URIs or @namespace rules as external URLs (#23)", async () => {
@@ -101,7 +104,8 @@ describe("static checks", () => {
         "@namespace svg url(http://www.w3.org/2000/svg);" +
         '.m{mask-image:url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\'/%3E")}' +
         "</style>" +
-        '<image href="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\'/%3E"/>',
+        '<image href="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\'/%3E"/>' +
+        "<path style='mask:url(&quot;data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27/%3E&quot;)'/>",
     );
     expect(await svg(raw)).toEqual([]);
     const mixed = SVG(
@@ -109,5 +113,7 @@ describe("static checks", () => {
         ".e{background:url(https://example.com/a.png)}</style>",
     );
     expect(codes(await svg(mixed))).toContain("css-external");
+    const style = SVG('<path style="fill:url(data:,x);mask:url(https://example.com/a.svg)"/>');
+    expect(codes(await svg(style))).toEqual(new Set(["external-url"]));
   });
 });

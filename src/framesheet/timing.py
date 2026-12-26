@@ -1,5 +1,6 @@
 """Duration detection and sample-time planning."""
 
+from dataclasses import dataclass
 from functools import reduce
 import math
 from typing import Any
@@ -13,6 +14,10 @@ LCM_FACTOR = 4
 """Use the LCM of loop periods only if it is at most this many times the longest period."""
 EPSILON = 1 / 60
 """One 60 fps frame: the last tile and the loop probe sit this far before the cycle end."""
+MAX_SEAMS = 8
+"""Loops with more different delays are checked at this many of their restarts."""
+RESTART_TOLERANCE = 0.0005
+"""Restarts this close (in seconds) to the start of the cycle count as part of it."""
 
 
 def parse_timings(raw: list[dict[str, Any]]) -> list[AnimationTiming]:
@@ -20,8 +25,97 @@ def parse_timings(raw: list[dict[str, Any]]) -> list[AnimationTiming]:
 
 
 def _lcm(periods: list[float]) -> float:
-    ticks = [max(1, round(p * 100)) for p in periods]  # 10 ms resolution
-    return reduce(math.lcm, ticks) / 100
+    if len(periods) == 1:
+        return periods[0]
+    ticks = [max(1, round(p * 1000)) for p in periods]  # 1 ms resolution
+    return reduce(math.lcm, ticks) / 1000
+
+
+@dataclass(frozen=True)
+class Seam:
+    """A time at which a loop starts over: ``end`` -> ``start`` should look like one step."""
+
+    end: float
+    start: float
+    step: float
+
+
+@dataclass(frozen=True)
+class LoopProbe:
+    """Where to measure the loop seams (or why no complete cycle can be checked)."""
+
+    seams: tuple[Seam, ...] = ()
+    skip_reason: str | None = None
+
+    @property
+    def times(self) -> set[float]:
+        return {t for seam in self.seams for t in (seam.end, seam.start, seam.step)}
+
+
+def loop_probe(animations: list[AnimationTiming], info: DurationInfo) -> LoopProbe:
+    """The seams of one cycle, after all delays and finite animations (the page repeats then).
+
+    Every loop can jump only where it starts over itself. With different delays, or after an
+    intro, that is not where the cycle starts, so each of these times gets a probe.
+    """
+    if info.method == "fallback":
+        return LoopProbe(skip_reason="cycle length unknown (JS-driven); pass --duration")
+    if not info.looping:
+        return LoopProbe(skip_reason="finite animation (does not repeat)")
+    if info.method == "override":
+        eps = epsilon(info.seconds)
+        end = round(info.seconds - eps, 4)
+        return LoopProbe((Seam(end=end, start=0.0, step=round(eps, 4)),))
+    infinite = [a for a in animations if a.iterations is None and a.period > 0]
+    periods = sorted({round(a.period, 3) for a in infinite})
+    cycle = _lcm(periods) if periods else 0.0
+    start = max(
+        0.0,
+        max((a.start for a in infinite), default=0.0),
+        max((a.end or 0.0 for a in animations if a.iterations is not None), default=0.0),
+    )
+    skip: str | None = None
+    if cycle <= 0:
+        skip = "zero-length loop"
+    elif len(periods) > 1 and (cycle > LCM_FACTOR * periods[-1] or cycle > MAX_SECONDS):
+        skip = "multiple loop periods without a short common multiple"
+    elif start + cycle > MAX_SECONDS:
+        skip = f"no complete cycle within {MAX_SECONDS:g}s"
+    if skip is not None:
+        return LoopProbe(skip_reason=skip)
+    eps = epsilon(cycle)
+    seams = []
+    for offset in _restarts(infinite, start, cycle, eps):
+        # At the end of the cycle the frame at its start is the same. Elsewhere it's taken
+        # 0.1 ms late: a rounded time may otherwise be just before the restart.
+        first = start if offset == cycle else start + offset + 0.0001
+        seams.append(
+            Seam(
+                end=round(start + offset - eps, 4),
+                start=round(first, 4),
+                step=round(first + eps, 4),
+            )
+        )
+    return LoopProbe(tuple(seams))
+
+
+def _restarts(
+    infinite: list[AnimationTiming], start: float, cycle: float, eps: float
+) -> list[float]:
+    """Seconds after ``start`` at which loops start over, at most ``MAX_SEAMS`` of them."""
+    offsets = set()
+    for a in infinite:
+        elapsed = (start - a.start) % a.period
+        offset = a.period - elapsed
+        if min(elapsed, offset) < RESTART_TOLERANCE:
+            offset = cycle
+        elif offset < eps:  # the frame before it would be before ``start``
+            offset += a.period
+        offsets.add(round(offset, 4))
+    out = sorted(offsets)
+    if len(out) > MAX_SEAMS:
+        return [out[i * len(out) // MAX_SEAMS] for i in range(MAX_SEAMS)]
+    return out
 
 
 def detect_duration(

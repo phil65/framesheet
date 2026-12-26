@@ -162,7 +162,7 @@ def check_svg_source(raw: str) -> list[Finding]:
                     )
                 )
             if (
-                re.search(r"https?://", value)
+                re.search(r"https?://", _CSS_LOCAL_URLS.sub("", value))
                 and attr != "xmlns"
                 and not value.lstrip().lower().startswith("data:")
             ):
@@ -225,10 +225,10 @@ class _HTMLCollector(HTMLParser):
         self._template_depth = 0
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        inert = self._template_depth > 0
         if tag == "template":
             self._template_depth += 1
-            return
-        if self._template_depth > 0:
+        if inert:  # the outermost template itself is part of the page
             return
         self._in_style = tag == "style"
         for name, value in attrs:

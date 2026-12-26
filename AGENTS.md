@@ -140,14 +140,18 @@ cp /tmp/fs-sq/sheet.png docs/assets/square_video_sheet.png
 ## Duration detection (timing.py)
 
 - Infinite animations contribute their period (`duration`, x2 for `alternate`). Several
-  periods -> LCM at 10 ms resolution if <= 4x the longest period and <= 60 s, else the
+  periods -> LCM at 1 ms resolution if <= 4x the longest period and <= 60 s, else the
   longest. A positive start (begin/delay) is added once (warm-up visible on the sheet).
 - Finite animations contribute `delay + duration x iterations (+ endDelay)`.
 - `--duration` overrides; no declarative animation -> 3 s fallback (+ `js-driven-motion`
   warning if pixels change).
 - Sample times: `i * D / (N - 1)`, last one moved to `D - 1/60 s`: at exactly `t = D`
-  an infinite animation has wrapped to frame 0, which would hide a jump. The loop check
-  compares `f(D - eps)` vs `f(0)` against one normal step `f(0)` vs `f(eps)`.
+  an infinite animation has wrapped to frame 0, which would hide a jump.
+- Loop check (`loop_probe`): the page repeats from `S` = the latest start of an infinite and
+  end of a finite animation. Each loop is checked where it starts over itself (`R`, at most 8
+  different times in one cycle from `S`): `f(R - eps)` vs `f(R)` against one normal step
+  `f(R)` vs `f(R + eps)`; the worst one is reported. Not checked without a complete cycle in
+  60 s. With `--duration`: `R = D`, `f(R) = f(0)`.
 
 ## Adding a check
 

@@ -4,7 +4,7 @@
  * `inspectPage()` inspects a page (or one component) you already have open.
  */
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve as resolvePath } from "node:path";
 import type { Browser, BrowserContext, ElementHandle, LaunchOptions, Locator, Page } from "playwright-core";
 import { Geometry, runChecks, tracks } from "./analysis.js";
@@ -29,7 +29,7 @@ import { asRect } from "./models.js";
 import { decode, diffStats, type Frame, MotionAccumulator, toCss } from "./pixels.js";
 import { fixed, g, pct, pyRound } from "./pyfmt.js";
 import { defaultSize, resolveSource, type Source, VIRTUAL_ORIGIN } from "./sources.js";
-import { detectDuration, epsilon, parseTimings, sampleTimes } from "./timing.js";
+import { detectDuration, type LoopProbe, loopProbe, parseTimings, sampleTimes, type Seam } from "./timing.js";
 import { inspectVideo, type TimesSpec } from "./video.js";
 import { loadMarks } from "./marks.js";
 
@@ -282,6 +282,7 @@ export async function inspect(source: string, options: InspectOptions = {}): Pro
   const videoOnly = (["every", "times", "start", "end", "marks"] as const).filter((k) => options[k] !== undefined);
   if (src.kind !== "video" && videoOnly.length) throw new RangeError(`${videoOnly.join(", ")}: only for video inputs`);
   if (options.staticStretch !== undefined && !(options.staticStretch > 0)) throw new RangeError("staticStretch must be positive");
+  if (options.scale !== undefined && !(options.scale > 0)) throw new RangeError("scale must be positive");
   const marks = src.kind === "video" && options.marks !== undefined ? loadMarks(options.marks) : null;
   const browser = options.browser ?? (await launch(options.launchOptions));
   const ownsBrowser = !options.browser;
@@ -533,18 +534,19 @@ async function pipeline(p: PipelineInput): Promise<Inspection> {
   const animations = parseTimings(await s.js<unknown[]>("window.__framesheet.timings()"));
   const info = detectDuration(animations, options.duration);
   const times = sampleTimes(info.seconds, frames);
-  const eps = pyRound(epsilon(info.seconds), 4);
+  const probe = loopProbe(animations, info);
   const targets = await s.js<Record<string, string[]>>("window.__framesheet.animatedTargets()");
   const canvas = asRect(await s.js<number[]>("window.__framesheet.canvasRect()"));
   const viewbox = await s.js<number[] | null>("window.__framesheet.viewBox()");
 
-  const measured = new Set([...times, eps, at]);
+  const probeTimes = new Set(probe.seams.flatMap((seam) => [seam.end, seam.start, seam.step]));
+  const measured = new Set([...times, at]);
   const extra = new Set(Array.from({ length: heatFrames }, (_, i) => pyRound((info.seconds * i) / heatFrames, 4)));
   const last = times[times.length - 1];
   const snaps = new Map<number, Snapshot>();
   const decoded = new Map<number, Frame>();
   const motion = new MotionAccumulator();
-  for (const t of [...new Set([...measured, ...extra])].sort((a, b) => a - b)) {
+  for (const t of [...new Set([...measured, ...extra, ...probeTimes])].sort((a, b) => a - b)) {
     let png: Buffer;
     if (measured.has(t)) {
       const snap = await s.snapshot(t, p.overflow);
@@ -553,10 +555,10 @@ async function pipeline(p: PipelineInput): Promise<Inspection> {
     } else {
       png = await s.screenshot(t);
     }
-    const isSheetFrame = measured.has(t);
-    if (t <= last || isSheetFrame) {
+    const keepDecoded = measured.has(t) || probeTimes.has(t);
+    if (t <= last || keepDecoded) {
       const frame = decode(png);
-      if (isSheetFrame) decoded.set(t, frame);
+      if (keepDecoded) decoded.set(t, frame);
       if (t <= last) motion.add(frame);
     }
   }
@@ -571,15 +573,15 @@ async function pipeline(p: PipelineInput): Promise<Inspection> {
   const moving = metrics.some((m) => m.changed_ratio > 0);
   const findings = await runStaticChecks(p.renderer.page, p.kind, p.source, pageIds);
   findings.push(...motionFindings(info, moving));
-  const loop = loopInfo(info, moving, decoded.get(times[0])!, decoded.get(eps)!, sheetFrames[sheetFrames.length - 1], p.dsf);
-  if (loop.checked && loop.seamless === false) {
+  const [loop, seam] = loopInfo(probe, moving, decoded, p.dsf);
+  if (seam !== null && loop.seamless === false) {
     findings.push({
       severity: "warning",
       code: "non-seamless-loop",
       message: `The loop jumps at the cycle end: ${loop.detail}.`,
       check: "render",
       element: null,
-      times: [last, 0],
+      times: [seam.end, seam.start],
     });
   }
   const geo = Geometry.build(description, sheetSnaps, {
@@ -655,8 +657,15 @@ async function pipeline(p: PipelineInput): Promise<Inspection> {
     writeFileSync(paths.sheet, images.sheet);
     writeFileSync(paths.heatmap, images.heatmap);
     if (images.frames) {
-      mkdirSync(join(out, "frames"), { recursive: true });
-      images.frames.forEach((png, i) => writeFileSync(join(out, "frames", `frame_${String(i).padStart(3, "0")}.png`), png));
+      const framesDir = join(out, "frames");
+      mkdirSync(framesDir, { recursive: true });
+      for (const name of readdirSync(framesDir)) {
+        if (/^frame_\d{3}\.png$/.test(name)) {
+          const p = join(framesDir, name);
+          if (statSync(p).isFile()) unlinkSync(p);
+        }
+      }
+      images.frames.forEach((png, i) => writeFileSync(join(framesDir, `frame_${String(i).padStart(3, "0")}.png`), png));
     }
     writeFileSync(paths.report, `${JSON.stringify(report, null, 2)}\n`);
   }
@@ -713,15 +722,28 @@ function motionFindings(info: DurationInfo, moving: boolean): Finding[] {
   return [];
 }
 
-function loopInfo(info: DurationInfo, moving: boolean, first: Frame, afterFirst: Frame, last: Frame, scale: number): LoopInfo {
+/** The result for the worst seam: one that jumps, else the one that changes most. */
+function loopInfo(
+  probe: LoopProbe,
+  moving: boolean,
+  decoded: Map<number, Frame>,
+  scale: number,
+): [LoopInfo, Seam | null] {
   const base = { seamless: null, seam_ratio: null, step_ratio: null, seam_box: null };
-  if (!moving) return { checked: false, ...base, detail: "no motion" };
-  if (!info.looping) return { checked: false, ...base, detail: "finite animation (does not repeat)" };
-  if (info.method === "fallback") {
-    return { checked: false, ...base, detail: "cycle length unknown (JS-driven); pass --duration" };
-  }
-  const [seam, box] = diffStats(last, first);
-  const [step] = diffStats(first, afterFirst);
+  if (!moving) return [{ checked: false, ...base, detail: "no motion" }, null];
+  if (probe.skipReason !== null) return [{ checked: false, ...base, detail: probe.skipReason }, null];
+  const results = probe.seams.map((seam): [LoopInfo, Seam] => [seamInfo(seam, decoded, scale), seam]);
+  return results.reduce((worst, r) => (badness(r[0]) > badness(worst[0]) ? r : worst));
+}
+
+function badness(info: LoopInfo): number {
+  return (info.seamless ? 0 : 1) * 2 + (info.seam_ratio ?? 0);
+}
+
+function seamInfo(at: Seam, decoded: Map<number, Frame>, scale: number): LoopInfo {
+  const first = decoded.get(at.start)!;
+  const [seam, box] = diffStats(decoded.get(at.end)!, first);
+  const [step] = diffStats(first, decoded.get(at.step)!);
   const seamless = seam <= SEAM_MIN_RATIO || seam <= SEAM_STEP_FACTOR * step + SEAM_MIN_RATIO / 2;
   const detail = `last frame -> first frame changes ${pct(seam, 2)} of pixels, one normal step changes ${pct(step, 2)}`;
   const seamBox: Rect | null = seamless ? null : toCss(box, scale);

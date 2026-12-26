@@ -97,6 +97,12 @@ def test_html_template_contents_are_ignored():
         "<p>hi</p>"
     )
     assert check_html_source(html) == []
+    # the element itself is part of the page, unless it's inside another template
+    html = (
+        '<template id="x"><template id="y"></template></template><p id="x">hi</p><p id="y">hi</p>'
+    )
+    [finding] = check_html_source(html)
+    assert finding.message == "Duplicate id='x' (2 occurrences)."
 
 
 def test_data_uri_and_css_namespace_are_not_external_urls():
@@ -108,6 +114,8 @@ def test_data_uri_and_css_namespace_are_not_external_urls():
         ".n{background:url(data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>)}"
         "</style>"
         "<image href=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\"/>"
+        "<path style='mask:url(&quot;data:image/svg+xml,"
+        "%3Csvg xmlns=%27http://www.w3.org/2000/svg%27/%3E&quot;)'/>"
     )
     assert check_svg_source(svg) == []
     # Real external URLs alongside data: URIs are still flagged.
@@ -116,3 +124,5 @@ def test_data_uri_and_css_namespace_are_not_external_urls():
         ".e{background:url(https://example.com/a.png)}</style>"
     )
     assert "css-external" in codes(check_svg_source(mixed))
+    style = SVG.format('<path style="fill:url(data:,x);mask:url(https://example.com/a.svg)"/>')
+    assert codes(check_svg_source(style)) == {"external-url"}

@@ -200,7 +200,11 @@ export function checkSvgParsed(raw: string, doc: ParsedDocument, pageIds: Iterab
           finding("error", "event-handler", `Inline event handler '${name}' on <${tag}> (stripped in <img>).`, labelOf(el)),
         );
       }
-      if (/https?:\/\//.test(value) && name !== "xmlns" && !value.trimStart().toLowerCase().startsWith("data:")) {
+      if (
+        /https?:\/\//.test(value.replace(CSS_LOCAL_URLS, "")) &&
+        name !== "xmlns" &&
+        !value.trimStart().toLowerCase().startsWith("data:")
+      ) {
         out.push(
           finding(
             "warning",

@@ -5,7 +5,7 @@ import { autoTile, defaultColumns, sheetLayout } from "../src/compose.js";
 import type { AnimationTiming } from "../src/models.js";
 import { fixed, g, pct, pyRound } from "../src/pyfmt.js";
 import { looksLikeSvg, parseSize, svgSize } from "../src/sources.js";
-import { detectDuration, FALLBACK_SECONDS, sampleTimes } from "../src/timing.js";
+import { detectDuration, FALLBACK_SECONDS, loopProbe, MAX_SEAMS, sampleTimes } from "../src/timing.js";
 
 function anim(
   duration: number,
@@ -87,6 +87,29 @@ describe("duration detection (port of tests/test_timing.py)", () => {
       "loop period 2s; + 1s positive begin/delay before the first loop (1 animation(s): smil)",
     );
   });
+  it("preserves ms precision and probes steady-state cycles (#8, #18)", () => {
+    expect(detectDuration([anim(0.295)]).seconds).toBeCloseTo(0.295, 4);
+    expect(detectDuration([anim(0.25), anim(0.375)]).seconds).toBeCloseTo(0.75, 4);
+    const staggered = [anim(1.2, { start: 0 }), anim(1.2, { start: 0.2 }), anim(1.2, { start: 0.4 })];
+    const pStaggered = loopProbe(staggered, detectDuration(staggered));
+    // each dot at its own restart, the last one at the end of the cycle
+    expect(pStaggered.seams).toEqual([
+      { end: 1.188, start: 1.2001, step: 1.2121 },
+      { end: 1.388, start: 1.4001, step: 1.4121 },
+      { end: 1.588, start: 0.4, step: 0.412 },
+    ]);
+    const intro = [anim(2.2), anim(3, { iterations: 1 })];
+    const pIntro = loopProbe(intro, detectDuration(intro));
+    expect(pIntro.seams).toEqual([{ end: 4.3833, start: 4.4001, step: 4.4168 }]);
+    const slow = [anim(100)];
+    expect(loopProbe(slow, detectDuration(slow)).skipReason).toContain("60s");
+    const many = Array.from({ length: 20 }, (_, i) => anim(1, { start: i / 50 }));
+    expect(loopProbe(many, detectDuration(many)).seams).toHaveLength(MAX_SEAMS);
+    const zero = [anim(0)];
+    expect(loopProbe(zero, detectDuration(zero)).skipReason).toBe("zero-length loop");
+    const incomm = [anim(1.7), anim(2.3)];
+    expect(loopProbe(incomm, detectDuration(incomm)).skipReason).toContain("common multiple");
+  });
 });
 
 describe("sources and layout", () => {
@@ -166,6 +189,16 @@ describe("sources and layout", () => {
           [-15, -15, 30, 30],
           [-10, -10, 20, 20],
           [-15, -15, 30, 30],
+        ]),
+      ),
+    ).toEqual([]);
+    // Grows past the size limit without leaving the centre.
+    expect(
+      checkParked(
+        mk([
+          [-5, -5, 10, 10],
+          [-45, -45, 90, 90],
+          [-85, -85, 170, 170],
         ]),
       ),
     ).toEqual([]);

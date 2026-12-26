@@ -4,7 +4,7 @@
  * the sheet with marks and a timeline.
  */
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join, resolve as resolvePath } from "node:path";
 import type { Browser, Route } from "playwright-core";
 import { contactSheet, heatmap, type Renderer } from "./compose.js";
@@ -503,8 +503,15 @@ export async function inspectVideo(
       writeFileSync(paths.sheet, images.sheet);
       writeFileSync(paths.heatmap, images.heatmap);
       if (images.frames) {
-        mkdirSync(join(out, "frames"), { recursive: true });
-        images.frames.forEach((png, i) => writeFileSync(join(out, "frames", `frame_${String(i).padStart(3, "0")}.png`), png));
+        const framesDir = join(out, "frames");
+        mkdirSync(framesDir, { recursive: true });
+        for (const name of readdirSync(framesDir)) {
+          if (/^frame_\d{3}\.png$/.test(name)) {
+            const p = join(framesDir, name);
+            if (statSync(p).isFile()) unlinkSync(p);
+          }
+        }
+        images.frames.forEach((png, i) => writeFileSync(join(framesDir, `frame_${String(i).padStart(3, "0")}.png`), png));
       }
       writeFileSync(paths.report, `${JSON.stringify(report, null, 2)}\n`);
     }

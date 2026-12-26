@@ -1,6 +1,5 @@
 """The :func:`inspect` pipeline: load, detect duration, sample, check, compose."""
 
-import itertools
 import math
 from pathlib import Path
 import tempfile
@@ -116,6 +115,9 @@ def inspect(
     if heat_frames < 0:
         msg = "heat_frames must be >= 0"
         raise ValueError(msg)
+    if scale is not None and scale <= 0:
+        msg = "scale must be positive"
+        raise ValueError(msg)
     out_dir = Path(out) if out else Path(tempfile.mkdtemp(prefix="framesheet-"))
     out_dir.mkdir(parents=True, exist_ok=True)
     src = _resolve(source, out_dir)
@@ -153,7 +155,7 @@ def inspect(
         raise ValueError(msg)
     at = 0.0 if at is None else at
     viewport = size or sources.default_size(src)
-    dsf = scale or (1.0 if size else _auto_scale(viewport))
+    dsf = scale if scale is not None else (1.0 if size else _auto_scale(viewport))
 
     with Session(
         src, size=viewport, scale=dsf, color_scheme=color_scheme, timeout=timeout, channel=channel
@@ -163,21 +165,26 @@ def inspect(
         animations = timing.parse_timings(s.js("() => window.__framesheet.timings()"))
         info = timing.detect_duration(animations, duration)
         times = timing.sample_times(info.seconds, frames)
-        eps = timing.epsilon(info.seconds)
+        probe = timing.loop_probe(animations, info)
         targets = s.js("() => window.__framesheet.animatedTargets()")
         canvas = as_rect(s.js("() => window.__framesheet.canvasRect()"))
         viewbox = s.js("() => window.__framesheet.viewBox()")
         is_svg_doc = bool(s.js("() => window.__framesheet.isSvgDoc"))
         snaps: dict[float, Snapshot] = {}
-        heat: dict[float, Image.Image] = {}
-        measured = {*times, round(eps, 4), at}
+        motion = compose.MotionAccumulator()
+        probe_images: dict[float, Image.Image] = {}
+        measured = {*times, at}
         extra = {round(info.seconds * i / heat_frames, 4) for i in range(heat_frames)}
-        for t in sorted(measured | extra):
+        for t in sorted(measured | extra | probe.times):
             if t in measured:
                 snaps[t] = s.snapshot(t, overflow=src.kind == "html")
-                heat[t] = snaps[t].image
+                image = snaps[t].image
             else:
-                heat[t] = s.screenshot(t)
+                image = s.screenshot(t)
+            if t <= times[-1]:
+                motion.add(image)
+            if t in probe.times:
+                probe_images[t] = image
         # After the samples: with the elements that scripts added on the way.
         description = s.js("() => window.__framesheet.describe()")
         page_ids = s.js("() => window.__framesheet.pageIds()")
@@ -189,17 +196,15 @@ def inspect(
     moving = any(m.changed_ratio > 0 for m in metrics)
     findings = _static_findings(src.kind, text, page_ids)
     findings += _motion_findings(info, moving)
-    loop = _loop_info(
-        info, moving, snaps[times[0]].image, snaps[round(eps, 4)].image, images[-1], dsf
-    )
-    if loop.checked and loop.seamless is False:
+    loop, seam = _loop_info(probe, moving, probe_images, dsf)
+    if seam is not None and loop.seamless is False:
         findings.append(
             Finding(
                 severity="warning",
                 code="non-seamless-loop",
                 message=f"The loop jumps at the cycle end: {loop.detail}.",
                 check="render",
-                times=[times[-1], 0.0],
+                times=[seam.end, seam.start],
             )
         )
     geo = analysis.Geometry.build(
@@ -218,14 +223,13 @@ def inspect(
     ]
     findings.sort(key=lambda f: _SEVERITY_ORDER[f.severity])
 
-    heat_images = [heat[t] for t in sorted(heat) if t <= times[-1]]
     paths = _write_images(
         out_dir,
         src.label,
         info,
         times,
         sheet_snaps,
-        heat_images,
+        motion,
         snaps[at].image,
         tile,
         columns,
@@ -309,21 +313,24 @@ def _motion_findings(info: DurationInfo, moving: bool) -> list[Finding]:
 
 
 def _loop_info(
-    info: DurationInfo,
+    probe: timing.LoopProbe,
     moving: bool,
-    first: Image.Image,
-    after_first: Image.Image,
-    last: Image.Image,
+    probe_images: dict[float, Image.Image],
     scale: float,
-) -> LoopInfo:
+) -> tuple[LoopInfo, timing.Seam | None]:
+    """The result for the worst seam: one that jumps, else the one that changes most."""
     if not moving:
-        return LoopInfo(checked=False, detail="no motion")
-    if not info.looping:
-        return LoopInfo(checked=False, detail="finite animation (does not repeat)")
-    if info.method == "fallback":
-        return LoopInfo(checked=False, detail="cycle length unknown (JS-driven); pass --duration")
-    seam, box = compose.diff_stats(last, first)
-    step, _ = compose.diff_stats(first, after_first)
+        return LoopInfo(checked=False, detail="no motion"), None
+    if probe.skip_reason is not None:
+        return LoopInfo(checked=False, detail=probe.skip_reason), None
+    results = [(_seam_info(s, probe_images, scale), s) for s in probe.seams]
+    return max(results, key=lambda r: (not r[0].seamless, r[0].seam_ratio or 0.0))
+
+
+def _seam_info(at: timing.Seam, probe_images: dict[float, Image.Image], scale: float) -> LoopInfo:
+    first = probe_images[at.start]
+    seam, box = compose.diff_stats(probe_images[at.end], first)
+    step, _ = compose.diff_stats(first, probe_images[at.step])
     seamless = seam <= SEAM_MIN_RATIO or seam <= SEAM_STEP_FACTOR * step + SEAM_MIN_RATIO / 2
     detail = (
         f"last frame -> first frame changes {seam:.2%} of pixels, "
@@ -354,7 +361,7 @@ def _write_images(
     info: DurationInfo,
     times: list[float],
     snaps: list[Snapshot],
-    heat_images: list[Image.Image],
+    motion: compose.MotionAccumulator,
     full: Image.Image,
     tile: int | None,
     columns: int | None,
@@ -374,17 +381,15 @@ def _write_images(
         columns=columns,
         highlight=(0, len(images) - 1),
     )
-    union = None
-    for prev, cur in itertools.pairwise(heat_images):
-        _, box = compose.diff_stats(prev, cur)
-        if box:
-            union = box if union is None else _union(union, box)
-    heat = compose.heatmap(
-        heat_images,
+    assert motion.first is not None
+    assert motion.acc is not None
+    heat = compose.heatmap_from(
+        motion.first,
+        motion.acc,
         title=f"{title}: motion heatmap",
-        subtitle=f"pixels that change across {len(heat_images)} frames over 0-{info.seconds:g}s"
+        subtitle=f"pixels that change across {motion.count} frames over 0-{info.seconds:g}s"
         "; background = t=0, dimmed",
-        boxes=[union] if union else [],
+        boxes=[motion.box] if motion.box else [],
     )
     paths = Images(
         full=compose.save_png(full, out_dir / "full.png"),
@@ -393,13 +398,14 @@ def _write_images(
         report=out_dir / "report.json",
     )
     if keep_frames:
+        frames_dir = out_dir / "frames"
+        if frames_dir.is_dir():
+            for old in frames_dir.glob("frame_[0-9][0-9][0-9].png"):
+                if old.is_file():
+                    old.unlink()
         for i, image in enumerate(images):
-            compose.save_png(image, out_dir / "frames" / f"frame_{i:03d}.png")
+            compose.save_png(image, frames_dir / f"frame_{i:03d}.png")
     return paths
-
-
-def _union(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
-    return min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])
 
 
 auto_scale = _auto_scale

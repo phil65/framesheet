@@ -69,6 +69,7 @@ describe("inspect() on the Python fixtures", () => {
     const r = await inspected("raf_canvas.html");
     expect(r.report.duration.method).toBe("fallback");
     expect(codes(r)).toContain("js-driven-motion");
+    expect(r.report.loop.detail).toContain("--duration");
     expect(r.report.frames.slice(1).some((f) => f.changed_ratio > 0)).toBe(true);
   });
 
@@ -236,6 +237,8 @@ describe("inspect() on the Python fixtures", () => {
 
   it("validates options", async () => {
     await expect(inspect(fixture("finite.svg"), { browser: browser(), frames: 1 })).rejects.toThrow(/frames/);
+    await expect(inspect(fixture("finite.svg"), { browser: browser(), scale: 0 })).rejects.toThrow(/scale/);
+    await expect(inspect(fixture("finite.svg"), { browser: browser(), scale: -1 })).rejects.toThrow(/scale/);
     await expect(inspect(fixture("missing.svg"), { browser: browser() })).rejects.toThrow(/Input not found/);
   });
 
@@ -279,6 +282,42 @@ describe("inspect() on the Python fixtures", () => {
       expect(r.report.viewport).toEqual([20, 20]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("finds the jump of a loop with another start", async () => {
+    // The boxes restart at 1 s and 1.5 s: only the first one jumps, in the middle of the cycle
+    const page =
+      "<!doctype html><style>@media (prefers-reduced-motion:reduce){*{animation:none}}" +
+      "@keyframes m{to{transform:translateX(600px)}} @keyframes p{50%{opacity:.2}}" +
+      "i{display:block;width:90px;height:90px;margin:20px;background:red}" +
+      "#a{animation:m 1s linear infinite} #b{animation:p 1s linear .5s infinite}</style>" +
+      "<i id=a></i><i id=b></i>";
+    const { report } = await inspect(page, { browser: browser(), frames: 4, heatFrames: 0 });
+    expect(report.loop.seamless).toBe(false);
+    expect(report.findings.find((f) => f.code === "non-seamless-loop")?.times).toEqual([0.99, 1.0001]);
+  });
+
+  it("removes stale frame_*.png files on keepFrames re-run (#24)", async () => {
+    const { mkdtempSync, readdirSync, rmSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const out = mkdtempSync(join(tmpdir(), "fs-keep-"));
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><title>x</title><path d="M9 9h7v7z"/></svg>';
+    try {
+      await inspect(svg, { browser: browser(), frames: 6, heatFrames: 0, keepFrames: true, out });
+      writeFileSync(join(out, "frames", "notes.txt"), "keep me");
+      writeFileSync(join(out, "frames", "frame_final.png"), "not one of ours");
+      await inspect(svg, { browser: browser(), frames: 3, heatFrames: 0, keepFrames: true, out });
+      expect(readdirSync(join(out, "frames")).sort()).toEqual([
+        "frame_000.png",
+        "frame_001.png",
+        "frame_002.png",
+        "frame_final.png",
+        "notes.txt",
+      ]);
+    } finally {
+      rmSync(out, { recursive: true, force: true });
     }
   });
 });
