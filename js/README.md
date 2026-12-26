@@ -52,7 +52,7 @@ of `full`), `size` (`[w, h]`), `scale`, `tile`, `columns`, `heatFrames` (default
 `keepFrames`, `colorScheme`, `out` (write `full.png`, `sheet.png`, `heatmap.png`,
 `report.json`; without it nothing touches the disk), `timeout` (ms), `browser` (reuse a
 launched `Browser`; a fresh context is used per call), `launchOptions`, `blockNetwork`
-(abort every request except the input: use it for untrusted markup). Videos only: `every`,
+(load nothing but the input: use it for untrusted markup). Videos only: `every`,
 `times`, `start`, `end`, `marks`, `staticStretch` (see below).
 
 The result is an `Inspection`: `report`, `images` (`full`, `sheet`, `heatmap`,

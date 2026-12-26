@@ -43,6 +43,8 @@ class Source:
     """What the browser navigates to."""
     text: str | None
     """Source text if available locally (used for static checks and size detection)."""
+    body: str | None = None
+    """Markup given as text, served at ``url`` (files and URLs are loaded by the browser)."""
     media: bytes | None = None
     """Video/animated image bytes (``kind == "video"``), served to the wrapper page."""
     container: str | None = None
@@ -50,7 +52,8 @@ class Source:
 
 
 VIDEO_ORIGIN = "https://framesheet.invalid"
-"""Video wrapper pages and media are served from this virtual (secure) origin."""
+"""Video wrapper pages, media and markup given as text are served from this virtual (secure)
+origin, never from disk: unlike a ``file://`` page, it can't show local files."""
 VIDEO_PAGE = (
     "<!DOCTYPE html><html><head><meta charset='utf-8'><title>framesheet video</title>"
     "</head><body></body></html>"
@@ -91,7 +94,7 @@ def looks_like_svg(text: str) -> bool:
 def resolve(source: str | Path, workdir: Path) -> Source:
     """Turn a path, ``-`` (stdin) or URL into a :class:`Source`.
 
-    Stdin snippets are written to ``workdir`` so they load as real documents.
+    Stdin snippets are also written to ``workdir``.
     """
     if isinstance(source, str) and source == "-":
         text = sys.stdin.read()
@@ -144,7 +147,7 @@ def fetch_bytes(url: str, timeout: float = 60.0) -> bytes:
 
 
 def snippet(text: str, workdir: Path, *, label: str = "<snippet>") -> Source:
-    """Wrap an in-memory SVG/HTML snippet as a source (written to ``workdir``)."""
+    """Wrap an in-memory SVG/HTML snippet as a source (a copy is written to ``workdir``)."""
     kind: SourceKind = "svg" if looks_like_svg(text) else "html"
     if kind == "html" and "<html" not in text.lower():
         text = (
@@ -153,7 +156,7 @@ def snippet(text: str, workdir: Path, *, label: str = "<snippet>") -> Source:
     workdir.mkdir(parents=True, exist_ok=True)
     path = workdir / f"input.{kind}"
     path.write_text(text, encoding="utf-8")
-    return Source(label=label, kind=kind, url=path.resolve().as_uri(), text=text)
+    return Source(label=label, kind=kind, url=f"{VIDEO_ORIGIN}/{path.name}", text=text, body=text)
 
 
 def _length(value: str | None) -> float | None:

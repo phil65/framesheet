@@ -63,14 +63,14 @@ def test_default_size(tmp_path):
 
 
 def test_snippet_accepts_relative_workdir(tmp_path, monkeypatch):
-    # Regression (#11): Path.as_uri() failed on relative workdir paths.
+    # Regression (#11): relative workdir paths failed.
     from pathlib import Path
 
     monkeypatch.chdir(tmp_path)
     src = sources.snippet(
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"/>', Path("out")
     )
-    assert src.url.startswith("file://")
+    assert src.url == f"{sources.VIDEO_ORIGIN}/input.svg"
     assert (tmp_path / "out" / "input.svg").is_file()
 
 
