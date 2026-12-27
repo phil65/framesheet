@@ -56,11 +56,20 @@ def _serve(body: bytes, content_type: str) -> Callable[[Route], None]:
         total = len(body)
         headers = {"Content-Type": content_type, "Accept-Ranges": "bytes"}
         match = re.fullmatch(r"bytes=(\d*)-(\d*)", route.request.headers.get("range", ""))
-        if not match or total == 0:
+        if not match or total == 0 or (not match.group(1) and not match.group(2)):
             route.fulfill(status=200, headers=headers, body=body)
             return
-        first = int(match.group(1) or 0)
-        last = min(int(match.group(2)) if match.group(2) else total - 1, total - 1)
+        start_s, end_s = match.group(1), match.group(2)
+        if not start_s:
+            suffix = int(end_s)
+            if suffix == 0:
+                route.fulfill(status=416, headers={"Content-Range": f"bytes */{total}"})
+                return
+            first = max(0, total - suffix)
+            last = total - 1
+        else:
+            first = int(start_s)
+            last = min(int(end_s) if end_s else total - 1, total - 1)
         if first >= total or last < first:
             route.fulfill(status=416, headers={"Content-Range": f"bytes */{total}"})
             return

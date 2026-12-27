@@ -183,6 +183,98 @@ def test_frame_stats_and_sharpness():
     assert video.sharpness(edge) == pytest.approx(255 * 20 / 800)
 
 
+def test_mark_overlaps_ignores_boundary_touch():
+    # Regression (#38): touching at a single timestamp is not an overlap.
+    touching_before = Marks.model_validate({
+        "regions": [
+            {
+                "start": 2.0,
+                "end": 4.0,
+                "x": 0.1,
+                "y": 0.1,
+                "w": 0.5,
+                "h": 0.5,
+                "label": "Save",
+                "kind": "target",
+            }
+        ],
+        "spans": [
+            {
+                "start": 0.0,
+                "end": 2.0,
+                "x": 0.1,
+                "y": 0.1,
+                "w": 0.5,
+                "h": 0.5,
+                "label": "Intro",
+                "kind": "caption",
+            }
+        ],
+    })
+    assert video.mark_overlaps(touching_before, 0.0, 6.0) == []
+
+    touching_after = Marks.model_validate({
+        "regions": [
+            {
+                "start": 0.0,
+                "end": 2.0,
+                "x": 0.1,
+                "y": 0.1,
+                "w": 0.5,
+                "h": 0.5,
+                "label": "Save",
+                "kind": "target",
+            }
+        ],
+        "spans": [
+            {
+                "start": 2.0,
+                "end": 4.0,
+                "x": 0.1,
+                "y": 0.1,
+                "w": 0.5,
+                "h": 0.5,
+                "label": "Outro",
+                "kind": "caption",
+            }
+        ],
+    })
+    assert video.mark_overlaps(touching_after, 0.0, 6.0) == []
+
+    overlapping = Marks.model_validate({
+        "regions": [
+            {
+                "start": 2.0,
+                "end": 4.0,
+                "x": 0.1,
+                "y": 0.1,
+                "w": 0.5,
+                "h": 0.5,
+                "label": "Save",
+                "kind": "target",
+            }
+        ],
+        "spans": [
+            {
+                "start": 0.0,
+                "end": 2.5,
+                "x": 0.1,
+                "y": 0.1,
+                "w": 0.5,
+                "h": 0.5,
+                "label": "Intro",
+                "kind": "caption",
+            }
+        ],
+    })
+    findings = video.mark_overlaps(overlapping, 0.0, 6.0)
+    assert len(findings) == 1
+    assert findings[0].code == "video-mark-overlap"
+    assert findings[0].times == [2.0, 2.5]
+    # Clamping to [2.5, 6.0] leaves only a boundary touch at t=2.5.
+    assert video.mark_overlaps(overlapping, 2.5, 6.0) == []
+
+
 # Real Chromium ---------------------------------------------------------------------------
 
 

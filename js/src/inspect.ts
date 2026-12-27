@@ -484,7 +484,7 @@ export async function inspectPage(page: Page, options: InspectPageOptions = {}):
     await driver.scope(handle);
     await driver.start();
     if (handle) driver.clip = await scopeBox(handle, options.padding ?? 0, page);
-    const vp = page.viewportSize() ?? { width: 0, height: 0 };
+    const vp = page.viewportSize() ?? (await page.evaluate(() => ({ width: innerWidth, height: innerHeight })));
     const dsf = Number(await page.evaluate("window.devicePixelRatio")) || 1;
     const scopeIsSvg = handle ? await handle.evaluate((el) => el instanceof SVGElement) : false;
     const isSvgDoc = scopeIsSvg || Boolean(await driver.js("window.__framesheet.isSvgDoc"));

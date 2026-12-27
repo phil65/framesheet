@@ -186,7 +186,7 @@ export function markOverlaps(marks: Marks, start: number, end: number): Finding[
       if (s.x === null || r.x === null || r.kind !== "target") continue;
       const a = Math.max(s.start, r.start, start);
       const b = Math.min(s.end, r.end, end);
-      if (a > b) continue;
+      if (a >= b) continue;
       const [sx, sy] = nrm(s.x, s.y!);
       const [sx2, sy2] = nrm(s.x + s.w!, s.y! + s.h!);
       const [rx, ry] = nrm(r.x, r.y!);
@@ -280,14 +280,23 @@ function tileLabel(t: number, i: number, count: number, start: number, end: numb
 }
 
 /** Route handler serving `body` with HTTP range support (media elements seek by range). */
-function serve(body: Buffer, contentType: string) {
+export function serve(body: Buffer, contentType: string) {
   return (route: Route) => {
     const total = body.length;
     const headers: Record<string, string> = { "Content-Type": contentType, "Accept-Ranges": "bytes" };
     const m = /^bytes=(\d*)-(\d*)$/.exec(route.request().headers().range ?? "");
-    if (!m || total === 0) return route.fulfill({ status: 200, headers, body });
-    const first = Number(m[1] || 0);
-    const last = Math.min(m[2] ? Number(m[2]) : total - 1, total - 1);
+    if (!m || total === 0 || (!m[1] && !m[2])) return route.fulfill({ status: 200, headers, body });
+    let first: number;
+    let last: number;
+    if (!m[1]) {
+      const suffix = Number(m[2]);
+      if (suffix === 0) return route.fulfill({ status: 416, headers: { "Content-Range": `bytes */${total}` } });
+      first = Math.max(0, total - suffix);
+      last = total - 1;
+    } else {
+      first = Number(m[1]);
+      last = Math.min(m[2] ? Number(m[2]) : total - 1, total - 1);
+    }
     if (first >= total || last < first) return route.fulfill({ status: 416, headers: { "Content-Range": `bytes */${total}` } });
     headers["Content-Range"] = `bytes ${first}-${last}/${total}`;
     return route.fulfill({ status: 206, headers, body: body.subarray(first, last + 1) });
