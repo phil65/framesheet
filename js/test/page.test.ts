@@ -260,4 +260,21 @@ describe("inspectPage", () => {
     const broken = r.findings.filter((f) => f.code === "broken-ref").map((f) => f.message);
     expect(broken).toEqual(["Broken internal reference '#gone' (no matching id)."]);
   });
+
+  it("reports real viewport size when context has viewport: null (#37)", async () => {
+    const ctx = await browser().newContext({ viewport: null });
+    try {
+      const p = await ctx.newPage();
+      await p.setContent("<!doctype html><div style='width:100px;height:100px;background:red'></div>");
+      expect(p.viewportSize()).toBeNull();
+      const expected = await p.evaluate(() => [innerWidth, innerHeight]);
+      const r = await inspectPage(p, { frames: 2, heatFrames: 0 });
+      expect(r.report.viewport).toEqual(expected);
+      expect(r.report.viewport[0]).toBeGreaterThan(0);
+      expect(r.report.viewport[1]).toBeGreaterThan(0);
+      expect(r.summary()).not.toContain("0x0");
+    } finally {
+      await ctx.close();
+    }
+  });
 });

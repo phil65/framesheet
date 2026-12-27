@@ -209,7 +209,7 @@ def mark_overlaps(marks: Marks, start: float, end: float) -> list[Finding]:
             if s.box is None or r.box is None or r.kind != "target":
                 continue
             a, b = max(s.start, r.start, start), min(s.end, r.end, end)
-            if a > b:
+            if a >= b:
                 continue
             sx, sy = marks.norm(s.box[0], s.box[1])
             sx2, sy2 = marks.norm(s.box[0] + s.box[2], s.box[1] + s.box[3])

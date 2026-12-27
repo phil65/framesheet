@@ -20,6 +20,7 @@ import {
 } from "../src/index.js";
 import { bandText, type Issue } from "../src/marks.js";
 import { decode } from "../src/pixels.js";
+import { markOverlaps, serve } from "../src/video.js";
 import { fixture, GOLDEN_DIR, REPO_ROOT, useBrowser } from "./helpers.js";
 
 const browser = useBrowser();
@@ -134,6 +135,86 @@ describe("planTimes (= video.plan_times)", () => {
     expect([a, b]).toEqual([0.1234, 1.2346]);
     expect(times).toEqual([0.1234, 0.679, 1.2346]);
     expect(times.every((t) => a <= t && t <= b)).toBe(true);
+  });
+});
+
+describe("serve() HTTP byte ranges (#36)", () => {
+  type Fulfillment = { status?: number; headers?: Record<string, string>; body?: Buffer };
+  const handler = serve(Buffer.from("0123456789"), "video/mp4");
+  function call(range?: string): Fulfillment {
+    let resp: Fulfillment = {};
+    const route = {
+      request: () => ({ headers: () => (range === undefined ? {} : { range }) }),
+      fulfill: (arg: Fulfillment) => {
+        resp = arg;
+      },
+    };
+    handler(route as never);
+    return resp;
+  }
+
+  it("handles full, suffix, empty, start-end, open-ended and unsatisfiable ranges", () => {
+    expect(call()).toMatchObject({ status: 200, body: Buffer.from("0123456789") });
+
+    // Suffix byte ranges (RFC 9110 §14.1.2).
+    const suffix = call("bytes=-4");
+    expect(suffix.status).toBe(206);
+    expect(suffix.headers?.["Content-Range"]).toBe("bytes 6-9/10");
+    expect(suffix.body?.toString()).toBe("6789");
+
+    const oversized = call("bytes=-20");
+    expect(oversized.status).toBe(206);
+    expect(oversized.headers?.["Content-Range"]).toBe("bytes 0-9/10");
+    expect(oversized.body?.toString()).toBe("0123456789");
+
+    const zeroSuffix = call("bytes=-0");
+    expect(zeroSuffix.status).toBe(416);
+    expect(zeroSuffix.headers?.["Content-Range"]).toBe("bytes */10");
+
+    // Syntactically empty range falls back to full 200 response.
+    const empty = call("bytes=-");
+    expect(empty.status).toBe(200);
+    expect(empty.body?.toString()).toBe("0123456789");
+
+    // Standard start-end and open-ended ranges.
+    const normal = call("bytes=0-3");
+    expect(normal.status).toBe(206);
+    expect(normal.headers?.["Content-Range"]).toBe("bytes 0-3/10");
+    expect(normal.body?.toString()).toBe("0123");
+
+    const openEnd = call("bytes=6-");
+    expect(openEnd.status).toBe(206);
+    expect(openEnd.headers?.["Content-Range"]).toBe("bytes 6-9/10");
+    expect(openEnd.body?.toString()).toBe("6789");
+
+    expect(call("bytes=10-").status).toBe(416);
+    expect(call("bytes=5-3").status).toBe(416);
+  });
+});
+
+describe("markOverlaps (#38)", () => {
+  it("ignores zero-length boundary touches and reports real overlaps", () => {
+    const touchingBefore = parseMarks({
+      regions: [{ start: 2, end: 4, x: 0.1, y: 0.1, w: 0.5, h: 0.5, label: "Save", kind: "target" }],
+      spans: [{ start: 0, end: 2, x: 0.1, y: 0.1, w: 0.5, h: 0.5, label: "Intro", kind: "caption" }],
+    });
+    expect(markOverlaps(touchingBefore, 0, 6)).toEqual([]);
+
+    const touchingAfter = parseMarks({
+      regions: [{ start: 0, end: 2, x: 0.1, y: 0.1, w: 0.5, h: 0.5, label: "Save", kind: "target" }],
+      spans: [{ start: 2, end: 4, x: 0.1, y: 0.1, w: 0.5, h: 0.5, label: "Outro", kind: "caption" }],
+    });
+    expect(markOverlaps(touchingAfter, 0, 6)).toEqual([]);
+
+    const overlapping = parseMarks({
+      regions: [{ start: 2, end: 4, x: 0.1, y: 0.1, w: 0.5, h: 0.5, label: "Save", kind: "target" }],
+      spans: [{ start: 0, end: 2.5, x: 0.1, y: 0.1, w: 0.5, h: 0.5, label: "Intro", kind: "caption" }],
+    });
+    const findings = markOverlaps(overlapping, 0, 6);
+    expect(findings).toHaveLength(1);
+    expect(findings[0].code).toBe("video-mark-overlap");
+    expect(findings[0].times).toEqual([2, 2.5]);
+    expect(markOverlaps(overlapping, 2.5, 6)).toEqual([]);
   });
 });
 
